@@ -53,6 +53,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_bad_config(self) -> None:
         for old, new in [
+            ("footage", "''"), ("footage", "Master/footage"), ("footage", "42"),
             ("other: 4", "other: 1"), ("other: 4", "other: 5"),
             ("microphone: 1", "microphone: true"), ("game: 3", "game: '3'"),
             ("game: 3", "game: 3\n  game: 3"), ("discord: 2", ""),
@@ -65,6 +66,12 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(old=old, new=new), self.assertRaises(ConfigError):
                 self.config.write_text(EXAMPLE.replace(old, new), encoding="utf-8")
                 load_settings(self.config)
+
+    def test_bin_and_legacy_config(self) -> None:
+        for replacement, expected in [("", "footage"), ("source_bin: Игры", "Игры")]:
+            text = EXAMPLE.replace("source_bin: footage", replacement)
+            self.config.write_text(text, encoding="utf-8")
+            self.assertEqual(load_settings(self.config).source_bin, expected)
 
     def test_cpu_mode(self) -> None:
         cpu = EXAMPLE.replace("cuda", "cpu").replace("float16", "int8")

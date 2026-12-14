@@ -11,6 +11,8 @@ from pathlib import Path
 class Event(Enum):
     CONFIG_VALID = (logging.INFO, "config.valid")
     CONFIG_INVALID = (logging.ERROR, "config.invalid")
+    MEDIA_VALID = (logging.INFO, "media.valid")
+    MEDIA_FAILED = (logging.ERROR, "media.failed")
 
 
 class _EventHandler(RotatingFileHandler):

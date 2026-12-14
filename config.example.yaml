@@ -1,3 +1,5 @@
+source_bin: footage
+
 # Номера аудиодорожек OBS, начиная с 1. Все четыре сохраняются при монтаже.
 tracks:
   microphone: 1

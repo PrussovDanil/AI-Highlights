@@ -35,6 +35,7 @@ class Settings:
     tracks: Tracks
     runtime: Runtime
     log_level: str
+    source_bin: str = "footage"
 
 
 class _SettingsLoader(yaml.SafeLoader):
@@ -111,10 +112,19 @@ def load_settings(path: Path) -> Settings:
     except (yaml.YAMLError, ValueError, IndexError, OverflowError, RecursionError):
         raise ConfigError("Некорректный YAML в файле настроек.") from None
 
-    root = _section(data, "корня YAML", {"tracks", "runtime", "logging"})
+    if isinstance(data, dict):
+        data.setdefault("source_bin", "footage")
+    root = _section(data, "корня YAML", {"tracks", "runtime", "logging", "source_bin"})
+    source_bin = root["source_bin"]
+    if (
+        not isinstance(source_bin, str) or not source_bin.isprintable()
+        or not source_bin.strip() or source_bin != source_bin.strip()
+        or "/" in source_bin or "\\" in source_bin or source_bin in (".", "..")
+    ):
+        raise ConfigError("В source_bin укажите имя одного ящика в корне Media Pool.")
     tracks = _tracks(root["tracks"])
     runtime = _runtime(root["runtime"])
     level = _section(root["logging"], "logging", {"level"})["level"]
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
         raise ConfigError("Проверьте уровень logging.level.")
-    return Settings(tracks, runtime, level)
+    return Settings(tracks, runtime, level, source_bin)

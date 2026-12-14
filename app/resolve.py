@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from app.resolve_inventory import Inventory, InventoryError, inventory
+from app.resolve_inventory import Clip, Inventory, InventoryError, inventory
 
 API = r"C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting"
 LIB = r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll"
@@ -57,34 +57,38 @@ def summary(report: Inventory) -> str:
     return "\n".join(lines)
 
 
+def snapshot(bin_name: str | None = None) -> Inventory:
+    """Keep the native Resolve bridge isolated from analysis and enforce a timeout."""
+    cmd = [sys.executable, "-X", "utf8", "-m", "app.resolve", "--worker", "--json"]
+    if bin_name is not None:
+        cmd.append(f"--bin={bin_name}")
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise InventoryError("Нет ответа за 60 секунд. Проверьте Resolve и доступ к файлам.") from None
+    if result.returncode:
+        raise InventoryError(result.stderr.strip() or "Сбой процесса Resolve API.")
+    try:
+        data = json.loads(result.stdout)
+        return Inventory(data["project"], data["folders"], [Clip(**c) for c in data["clips"]])
+    except (KeyError, TypeError, ValueError):
+        raise InventoryError("Не удалось прочитать ответ Resolve.") from None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Чтение текущего Media Pool")
     parser.add_argument("--json", action="store_true", help="Все объекты, включая локальные пути")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--bin", help="Имя ящика в корне Media Pool")
     args = parser.parse_args()
-    if args.worker:
-        try:
-            data = inventory(connect())
-        except InventoryError as exc:
-            print(exc, file=sys.stderr)
-            return 1
-        print(json.dumps(asdict(data), ensure_ascii=False) if args.json else summary(data))
-        return 0
-
-    # Isolate native DLL failures and unresponsive scripting sessions.
-    cmd = [sys.executable, "-X", "utf8", "-m", "app.resolve", "--worker"]
-    if args.json:
-        cmd.append("--json")
     try:
-        result = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
-                                timeout=60, check=False)
-    except subprocess.TimeoutExpired:
-        print("Нет ответа за 60 секунд. Проверьте окно Resolve и доступ к файлам.", file=sys.stderr)
+        data = inventory(connect(), args.bin) if args.worker else snapshot(args.bin)
+    except InventoryError as exc:
+        print(exc, file=sys.stderr)
         return 1
-    if result.returncode:
-        print(result.stderr.strip() or "Сбой процесса Resolve API.", file=sys.stderr)
-        return 1
-    print(result.stdout, end="")
+    print(json.dumps(asdict(data), ensure_ascii=False) if args.json else summary(data))
     return 0
 
 

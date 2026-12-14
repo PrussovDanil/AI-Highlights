@@ -73,8 +73,23 @@ def _clip(item: Any, folder: str) -> Clip:
     )
 
 
-def inventory(resolve: Any) -> Inventory:
-    """Return a complete snapshot, including non-file items such as timelines."""
+def _select_bin(root: Any, bin_name: str) -> Any:
+    children = root.GetSubFolderList()
+    if not isinstance(children, list):
+        raise InventoryError("Не удалось получить список ящиков Media Pool.")
+    target = bin_name.casefold()
+    matches = [child for child in children if _label(child.GetName()).casefold() == target]
+    if not matches:
+        raise InventoryError("В корне Media Pool не найден указанный ящик.")
+    if len(matches) > 1:
+        raise InventoryError("В корне Media Pool несколько ящиков с таким именем.")
+    return matches[0]
+
+
+def inventory(resolve: Any, bin_name: str | None = None) -> Inventory:
+    """Read all items or just one named top-level bin and its descendants."""
+    if bin_name is not None and (not isinstance(bin_name, str) or not bin_name.strip()):
+        raise InventoryError("Укажите непустое имя ящика Media Pool.")
     if resolve is None:
         raise InventoryError("Нет подключения к DaVinci Resolve.")
     try:
@@ -92,13 +107,19 @@ def inventory(resolve: Any) -> Inventory:
         if root is None:
             raise InventoryError("Не удалось получить корневую папку Media Pool.")
 
-        pending = [(root, "")]
+        root_id = None
+        if bin_name is None:
+            pending = [(root, "")]
+        else:
+            selected = _select_bin(root, bin_name)
+            root_id = _label(root.GetUniqueId())
+            pending = [(selected, _label(root.GetName()) + "/")]
         visited: set[str] = set()
         clips: list[Clip] = []
         while pending:
             folder, prefix = pending.pop()
             uid = _label(folder.GetUniqueId())
-            if uid in visited:
+            if uid == root_id or uid in visited:
                 raise InventoryError("В дереве Media Pool обнаружен повтор папки.")
             visited.add(uid)
             location = prefix + _label(folder.GetName())

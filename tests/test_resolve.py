@@ -58,6 +58,41 @@ class ResolveTests(unittest.TestCase):
     def test_empty(self) -> None:
         self.assertEqual(inventory(self.resolve).clips, [])
 
+    def test_selected_bin_and_descendants_only(self) -> None:
+        other = folder("Видео 2", item("unrelated"))
+        selected = folder("Видео", item("direct"))
+        selected.GetSubFolderList.return_value = [folder("День", item("nested"))]
+        self.root.GetSubFolderList.return_value = [other, selected]
+        report = inventory(self.resolve, bin_name="виДЕО")
+        self.assertEqual(report.folders, 2)
+        self.assertEqual(
+            [(c.uid, c.folder) for c in report.clips],
+            [("direct", "Master/Видео"), ("nested", "Master/Видео/День")],
+        )
+        self.root.GetClipList.assert_not_called()
+        other.GetClipList.assert_not_called()
+        other.GetSubFolderList.assert_not_called()
+
+    def test_missing_or_ambiguous_bin_never_falls_back(self) -> None:
+        first, second = folder("Видео"), folder("ВИДЕО")
+        first.GetSubFolderList.return_value = [folder("Вложенная")]
+        self.root.GetSubFolderList.return_value = [first, second]
+        for name in ("", "  ", "Вид", "Вложенная", "Видео", "Master"):
+            with self.subTest(name=name), self.assertRaises(InventoryError):
+                inventory(self.resolve, name)
+        self.root.GetClipList.assert_not_called()
+        for sibling in (first, second):
+            sibling.GetClipList.assert_not_called()
+            sibling.GetSubFolderList.assert_not_called()
+
+    def test_selected_bin_cycle_cannot_escape_to_root(self) -> None:
+        selected = folder("Видео")
+        self.root.GetSubFolderList.return_value = [selected]
+        selected.GetSubFolderList.return_value = [self.root]
+        with self.assertRaisesRegex(InventoryError, "повтор"):
+            inventory(self.resolve, "Видео")
+        self.root.GetClipList.assert_not_called()
+
     def test_no_connection_or_project(self) -> None:
         with self.assertRaises(InventoryError):
             inventory(None)
