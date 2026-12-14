@@ -1,0 +1,40 @@
+"""JSON Lines events with a closed schema. Never serialize arbitrary payloads."""
+
+import json
+import logging
+from datetime import datetime, timezone
+from enum import Enum
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+
+class Event(Enum):
+    CONFIG_VALID = (logging.INFO, "config.valid")
+    CONFIG_INVALID = (logging.ERROR, "config.invalid")
+
+
+class _EventHandler(RotatingFileHandler):
+    def handleError(self, record: logging.LogRecord) -> None:
+        raise OSError("Event log write failed") from None
+
+
+def write_event(event: Event, level: str = "INFO") -> None:
+    severity, code = event.value
+    if severity < logging.getLevelNamesMapping()[level]:
+        return
+    directory = Path("logs")
+    directory.mkdir(exist_ok=True)
+    record = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "level": logging.getLevelName(severity),
+        "event": code,
+    }
+    handler = _EventHandler(
+        directory / "app.jsonl", maxBytes=2**20, backupCount=3, encoding="utf-8"
+    )
+    try:
+        handler.handle(logging.LogRecord(
+            "ai_highlights", severity, "", 0, json.dumps(record), (), None
+        ))
+    finally:
+        handler.close()
