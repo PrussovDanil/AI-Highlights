@@ -3,6 +3,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from app.sounds import HOP, INPUT, SoundError, candidates, frames, init_model
+from app.settings import Laughter
 
 try:
     import numpy as np
@@ -13,6 +14,18 @@ except ImportError:
 
 @unittest.skipIf(np is None, "Optional sound dependencies")
 class SoundTests(unittest.TestCase):
+    def test_only_laughter_uses_two_thresholds(self) -> None:
+        scores = np.zeros((6, 521))
+        scores[:, 13] = [.049, .05, .099, 0, .07, .10]
+        scores[:, 39] = .15
+        scores[:, 420] = .15
+        args = (1, Fraction(0), 60000, .2, Laughter(.05, .10))
+        names = [str(i) for i in range(521)]
+        voice = candidates(scores, names, "microphone", *args)
+        self.assertEqual([e["tier"] for e in voice], ["candidate", "confident"])
+        self.assertEqual(voice[0]["start"], .48)
+        self.assertEqual(candidates(scores, names, "game", *args), [])
+
     def test_separate_roles_and_clock(self) -> None:
         scores = np.zeros((4, 521))
         scores[:, 420] = 0.9

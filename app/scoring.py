@@ -1,0 +1,152 @@
+"""Rank reaction-led scenes on a single source clock, without changing the edit."""
+
+from math import isfinite
+
+ALGORITHM_VERSION = "local-v1"
+VOICES = {"microphone", "discord"}
+REACTIONS = {"shout", "gasp", "groan"}
+GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
+
+
+def _time(t: float) -> str:
+    minutes, seconds = divmod(round(t), 60)
+    return f"{minutes // 60:02}:{minutes % 60:02}:{seconds:02}"
+
+
+def _near(rows: list[dict], left: float, right: float) -> list[dict]:
+    if left >= right:
+        return []
+    return [r for r in rows if r["start"] < right and r["end"] > left]
+
+
+def _strength(event: dict) -> int:
+    if event.get("feedback") == "confirmed":
+        return 3
+    if event.get("feedback") == "uncertain":
+        return 1
+    return 2 if event.get("tier") == "confident" else 1
+
+
+def _groups(laughs: list[dict]) -> list[list[dict]]:
+    groups = []
+    last_end = float("-inf")
+    for laugh in laughs:
+        if laugh["start"] > last_end + 4:
+            groups.append([])
+        groups[-1].append(laugh)
+        last_end = max(last_end, laugh["end"])
+    return groups
+
+
+def _divider(left: float, right: float, speech: list[dict]) -> float:
+    """Split independent reactions at a pause, preferring room for the next setup."""
+    preferred = min(left + 2, (left + right) / 2)
+    pauses = []
+    cursor = left
+    for line in _near(speech, left, right):
+        if cursor < line["start"]:
+            pauses.append((cursor, line["start"]))
+        cursor = max(cursor, line["end"])
+    if cursor < right:
+        pauses.append((cursor, right))
+    if not pauses:
+        return preferred
+    return min(
+        (max(a, min(preferred, b)) for a, b in pauses),
+        key=lambda t: abs(preferred - t),
+    )
+
+
+def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: list[dict],
+           left: float, right: float) -> dict | None:
+    first, last = group[0]["start"], max(e["end"] for e in group)
+    peak = max(group, key=lambda e: (_strength(e), e["score"]))
+    strength = _strength(peak)
+    at = _time(peak["peak"])
+    shared = len({e["role"] for e in group}) > 1
+    nearby = [e for e in _near(reactions, first - 2, last + 3) if left <= e["peak"] < right]
+    lead = [r for r in _near(speech, max(left, first - 6), first) if not r.get("review")]
+    if strength == 1 and not (shared or nearby or lead):
+        return None
+
+    # Extend through connected speech, preserving whole phrases up to the divider.
+    begin, finish = max(left, first - 3), min(right, last + 2.5)
+    for row in nearby:
+        begin, finish = min(begin, row["start"]), max(finish, row["end"] + 0.5)
+    lines = _near(speech, left, right)
+    for row in reversed(lines):
+        if row["end"] >= max(first - 14, begin - 3) and row["start"] < first:
+            begin = min(begin, row["start"])
+    for row in lines:
+        if row["start"] < min(last + 6, finish + 0.5) and row["end"] > last:
+            finish = max(finish, row["end"])
+    # Keep padding in silence when another sentence is just outside the scene.
+    before = max((r["end"] for r in lines if r["end"] <= begin), default=left)
+    after = min((r["start"] for r in lines if r["start"] >= finish), default=right)
+    begin, finish = max(left, before, begin - 0.4), min(right, after, finish + 0.5)
+    included = _near(lines, begin, finish)
+    reasons, doubts = [], []
+    score = {1: 20, 2: 36, 3: 50}[strength]
+    if strength == 3:
+        reasons.append(f"{at} — смех подтверждён при прослушивании.")
+    elif strength == 2:
+        reasons.append(f"{at} — модель обнаружила вероятный смех.")
+    else:
+        doubts.append(f"{at} — проверьте, действительно ли это смех.")
+    if shared:
+        score += 18
+        reasons.append(f"{at} — реакция на микрофоне и в Discord в одной сцене.")
+    if lead:
+        score += 12
+        reasons.append(f"{_time(max(begin, lead[0]['start']))} — реплика перед реакцией.")
+        if len({r["role"] for r in included if not r.get("review")}) > 1:
+            score += 8
+            reasons.append(f"{at} — в диалоге слышны обе дорожки.")
+    else:
+        doubts.append(f"{_time(begin)} — проверьте завязку по видео или более ранней речи.")
+    if nearby:
+        score += 5
+        reasons.append(f"{_time(nearby[0]['peak'])} — рядом голосовая реакция.")
+    context = [e for e in _near(game, first - 3, last + 1) if begin <= e["peak"] < finish]
+    if context:
+        reasons.append(f"{_time(context[0]['peak'])} — возможный игровой контекст.")
+    marked = next((r for r in included if r.get("review")), None)
+    if marked:
+        doubts.append(f"{_time(max(begin, marked['start']))} — сверьте расшифровку со звуком.")
+    for boundary, label in ((begin, "начала"), (finish, "конца")):
+        if boundary in (left, right) or any(r["start"] < boundary < r["end"] for r in included):
+            doubts.append(f"{_time(boundary)} — проверьте границу {label} сцены.")
+            score -= 4
+    return dict(start=begin, end=finish, peak=peak["peak"], score=score,
+                reasons=reasons, doubts=doubts)
+
+
+def select_scenes(segments: list[dict], events: list[dict], start: float, end: float) -> list[dict]:
+    """Return non-overlapping proposals. Scores express priority, not humor probability."""
+    if not (isfinite(start) and isfinite(end) and 0 <= start < end):
+        raise ValueError("Проверьте границы окна анализа.")
+    speech = sorted(
+        (s for s in _near(segments, start, end) if s["role"] in VOICES and s["text"].strip()),
+        key=lambda s: s["start"],
+    )
+    voices, game = [], []
+    for e in sorted(events, key=lambda e: e["start"]):
+        if e.get("feedback") == "rejected" or not start <= e["peak"] < end:
+            continue
+        if e["role"] in VOICES:
+            voices.append(e)
+        elif e["role"] == "game" and e["category"] in GAME_CONTEXT:
+            game.append(e)
+    reactions = [e for e in voices if e["category"] in REACTIONS]
+    groups = _groups([e for e in voices if e["category"] == "laughter"])
+    scenes = []
+    left = start
+    for i, group in enumerate(groups):
+        right = end
+        if i + 1 < len(groups):
+            right = _divider(max(e["end"] for e in group), groups[i + 1][0]["start"], speech)
+        scene = _scene(group, speech, reactions, game, left, right)
+        if scene:
+            scenes.append(scene)
+        left = right
+    return sorted(scenes, key=lambda scene: (-scene["score"], scene["start"]))

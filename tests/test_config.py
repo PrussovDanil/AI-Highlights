@@ -11,7 +11,7 @@ from unittest.mock import patch
 import yaml
 
 from app.credentials import load_credentials
-from app.settings import ConfigError, load_settings
+from app.settings import ConfigError, Laughter, load_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = (ROOT / "config.example.yaml").read_text(encoding="utf-8")
@@ -72,6 +72,38 @@ class ConfigTests(unittest.TestCase):
             text = EXAMPLE.replace("source_bin: footage", replacement)
             self.config.write_text(text, encoding="utf-8")
             self.assertEqual(load_settings(self.config).source_bin, expected)
+
+    def test_laughter_thresholds(self) -> None:
+        data = yaml.safe_load(EXAMPLE)
+        self.assertEqual(load_settings(self.config).laughter, Laughter(0.05, 0.10))
+        del data["laughter"]
+        self.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+        self.assertEqual(load_settings(self.config).laughter, Laughter(0.05, 0.10))
+        data["laughter"] = {"candidate": 0.25, "confident": 1}
+        self.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+        thresholds = load_settings(self.config).laughter
+        self.assertEqual(thresholds, Laughter(0.25, 1.0))
+        self.assertIsInstance(thresholds.confident, float)
+
+    def test_bad_laughter_thresholds(self) -> None:
+        data = yaml.safe_load(EXAMPLE)
+        del data["laughter"]
+        prefix = yaml.safe_dump(data) + "laughter: "
+        for raw in (
+            "null", "{}", "{candidate: 0.05}", "{confident: 0.1}",
+            "{candidate: 0, confident: 1}", "{candidate: -0.1, confident: 1}",
+            "{candidate: 0.1, confident: 0.1}", "{candidate: 0.2, confident: 0.1}",
+            "{candidate: 0.1, confident: 1.1}", "{candidate: .nan, confident: 0.2}",
+            "{candidate: 0.1, confident: .inf}", "{candidate: 0.1, confident: true}",
+            "{candidate: '0.05', confident: 1}", "{candidate: 0.1, confident: 0:00.5}",
+            "{candidate: 0.1, confident: 1, confident: 0.5}",
+            "{candidate: 0.1, confident: 1, token: " + CANARY + "}",
+        ):
+            with self.subTest(raw=raw):
+                self.config.write_text(prefix + raw, encoding="utf-8")
+                with self.assertRaises(ConfigError) as error:
+                    load_settings(self.config)
+                self.assertNotIn(CANARY, str(error.exception))
 
     def test_cpu_mode(self) -> None:
         self.assertEqual(load_settings(self.config).runtime.model, "large-v3-turbo")

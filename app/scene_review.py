@@ -1,0 +1,179 @@
+"""Offline listening and manual review of the highest-ranked scene candidates."""
+
+import base64
+import io
+import wave
+from html import escape
+from pathlib import Path
+
+from app.audio import RATE
+
+_ROLES = {"microphone": "Микрофон", "discord": "Discord", "game": "Игра"}
+_GAINS = {"microphone": (0.55, 0.28), "discord": (0.28, 0.55), "game": (0.16, 0.16)}
+
+
+def _clock(seconds: float) -> str:
+    minutes, ms = divmod(round(abs(seconds) * 1000), 60000)
+    hours, minutes = divmod(minutes, 60)
+    sign = "−" if seconds < 0 else ""
+    return f"{sign}{hours:02}:{minutes:02}:{ms // 1000:02}.{ms % 1000:03}"
+
+
+def _mix(start: float, end: float, windows: dict) -> str:
+    import numpy as np
+
+    begin, stop = round(start * RATE), round(end * RATE)
+    if begin >= stop:
+        raise ValueError("Слишком короткий интервал сцены.")
+    stereo = np.zeros((stop - begin, 2), dtype=np.float32)
+    for role, gain in _GAINS.items():
+        if role not in windows:
+            continue
+        origin, audio = windows[role]
+        first = round(origin * RATE)
+        left, right = max(begin, first), min(stop, first + len(audio))
+        if right > left:
+            signal = audio[left - first:right - first]
+            stereo[left - begin:right - begin] += signal[:, None] * np.array(gain, np.float32)
+    pcm = np.clip(np.rint(stereo * 32768), -32768, 32767).astype("<i2")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as stream:
+        stream.setparams((2, 2, RATE, 0, "NONE", "not compressed"))
+        stream.writeframes(pcm.tobytes())
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _line(segment: dict, start: float) -> str:
+    role = segment["role"]
+    flag = '<em>проверить</em>' if segment.get("review") else ""
+    position = max(0, segment["start"] - start)
+    return f"""<li class="{role if role in _ROLES else 'other'}">
+    <button class="seek" data-at="{position:.4f}" title="Слушать с этой реплики">
+    {_clock(segment['start'])} · {_ROLES.get(role, 'Речь')}</button> {flag}
+    <div>{escape(segment['text'])}</div></li>"""
+
+
+def _card(number: int, scene: dict, windows: dict) -> str:
+    start, end, peak = scene["start"], scene["end"], scene["peak"]
+    interval = f"{_clock(start)} — {_clock(end)}"
+    lines = "".join(_line(s, start) for s in sorted(scene["segments"], key=lambda s: s["start"]))
+    reasons = "".join(f'<span class="tag">{escape(s)}</span>' for s in scene["reasons"])
+    doubts = "".join(f"<li>{escape(s)}</li>" for s in scene["doubts"])
+    buttons = "".join(
+        f'<button aria-pressed="false">{verdict}</button>'
+        for verdict in ("Удачно", "Мимо", "Поправить границы")
+    )
+    return f"""<article data-time="{interval}">
+    <header><h2>Сцена {number:02d}</h2><span class="time">{interval}</span>
+    <strong>{scene['score']:.1f} / 100</strong></header>
+    <div class="columns"><section><div class="tags">{reasons}</div>
+    <audio controls preload="none" aria-label="Сцена {number}"
+        src="data:audio/wav;base64,{_mix(start, end, windows)}"></audio>
+    <button class="seek" data-at="{max(0, peak - start - 1.5):.4f}"
+        title="Слушать за полторы секунды до пика">▶ Пик {_clock(peak)}</button>
+    {f'<h3>Что проверить</h3><ul>{doubts}</ul>' if doubts else ''}
+    <div class="choices" role="group" aria-label="Оценка сцены {number}">{buttons}</div>
+    <label>Комментарий<textarea rows="2" placeholder="Что оставить или сдвинуть?"></textarea></label>
+    </section><section><h3>Реплики</h3>
+    <ol>{lines or '<li>Реплик не распознано.</li>'}</ol></section></div></article>"""
+
+
+_HEAD = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+ content="default-src 'none'; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>AI Highlights · Отбор сцен</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1080px;padding:30px 4%;background:#0d141c;
+color:#eef4fb;font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+h1{font-size:clamp(32px,5vw,48px);margin:6px 0}h2{font-size:20px;margin:0}
+h3,label{font-weight:600;font-size:14px;color:#bed0df;display:block;margin:0}
+strong,a,.seek{color:#79ebce}p,.time,small{color:#b3c4d5}p{max-width:80ch}
+nav,header,.tags,.choices{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+nav{background:#0d141c;padding:12px 0;position:sticky;top:0;z-index:1;justify-content:space-between}
+progress{flex:1;max-width:42%;accent-color:#79ebce}article,#summary{background:#17222e;
+margin:14px 0 26px;border:1px solid #324354;border-radius:18px;padding:22px;scroll-margin:80px}
+article.done{border-color:#54b59f}header{border-bottom:1px solid #324354;padding-bottom:14px;
+gap:10px 20px;margin-bottom:20px}header strong{margin-left:auto}
+.columns{display:grid;grid-template-columns:1fr 1fr;gap:32px}section{min-width:0;overflow-wrap:anywhere}
+audio{display:block;width:100%;margin:18px 0 6px}.tag,button{background:#26384a;
+padding:7px 11px;border-radius:10px;font-size:14px}.tag{color:#c6dbed}
+button{color:inherit;cursor:pointer;font-family:inherit;border:1px solid transparent}
+button:hover{border-color:#79ebce}button[aria-pressed=true],#copy{color:#092a28;background:#79ebce}
+.choices{margin:20px 0 14px}.seek{padding:2px;background:none;font-weight:600;margin-bottom:8px;
+color:#79ebce}.discord .seek{color:#c4b5ff}em,ul{color:#ffd28e;font-style:normal;font-size:14px}
+ul{margin:6px 0;padding-left:18px}ol{padding:0 8px 0 0;list-style:none;max-height:380px;
+overflow-y:auto}ol li{margin:0 0 12px}ol .seek{margin:0}
+textarea{display:block;margin:7px 0 14px;resize:vertical;width:100%;background:#101923;
+border:1px solid #415267;border-radius:10px;color:inherit;padding:10px;font:15px/1.5 system-ui}
+::placeholder{color:#a2b6c8}#notice{margin-left:12px}
+@media(max-width:760px){.columns{grid-template-columns:1fr;gap:12px}article{padding:15px}
+progress{display:none}.time{order:3;width:100%;font-size:14px}}
+</style></head><body>
+<strong>AI HIGHLIGHTS</strong><h1>Отбор сцен</h1>
+<p>Оцените завязку, пик и реакцию. Баллы показывают порядок отбора.
+Микрофон звучит левее, Discord правее, игра тише по центру.
+Нажмите на время реплики, чтобы перейти к ней.</p>
+<small>В странице есть фрагменты записи. В чат копируются только оценки, время и комментарии.
+Скопируйте их до закрытия страницы.</small>
+<nav><span id="count"></span><progress aria-label="Проверено"></progress>
+<a href="#summary">К оценкам ↓</a></nav>"""
+
+_TAIL = """<section id="summary"><h2>Оценки для чата</h2>
+<textarea id="answer" aria-label="Текст оценок" rows="6" readonly></textarea>
+<button id="copy">Скопировать оценки</button><span role="status" id="notice"></span></section>
+<script>
+const cards=[...document.querySelectorAll('article')], answer=document.querySelector('#answer');
+const progress=document.querySelector('progress'), notice=document.querySelector('#notice');
+function update(){
+  let done=0;
+  const rows=cards.map((card,i)=>{
+    const pick=card.querySelector('[aria-pressed=true]');
+    const note=card.querySelector('textarea').value.trim();
+    card.classList.toggle('done',Boolean(pick));
+    if(pick) done++;
+    return (i+1)+'. '+card.dataset.time+' · '+(pick?pick.textContent:'Без оценки')+(note?' — '+note:'');
+  });
+  progress.max=cards.length||1;
+  progress.value=done;
+  document.querySelector('#count').textContent='Проверено '+done+' из '+cards.length;
+  answer.value=rows.length?'Оценки сцен\\n'+rows.join('\\n'):'Нет сцен для проверки.';
+  notice.textContent='';
+}
+cards.forEach(card=>{
+  const audio=card.querySelector('audio');
+  audio.onplay=()=>cards.forEach(c=>{if(c!==card)c.querySelector('audio').pause()});
+  card.querySelectorAll('.seek').forEach(b=>b.onclick=()=>{
+    audio.currentTime=Number(b.dataset.at);
+    audio.play();
+  });
+  const choices=card.querySelectorAll('.choices button');
+  choices.forEach(b=>b.onclick=()=>{
+    const active=b.getAttribute('aria-pressed')==='true';
+    choices.forEach(x=>x.setAttribute('aria-pressed',String(x===b&&!active)));
+    update();
+  });
+  card.querySelector('textarea').oninput=update;
+});
+document.querySelector('#copy').onclick=async()=>{
+  answer.focus();answer.select();
+  let ok=false;
+  try{await navigator.clipboard.writeText(answer.value);ok=true}
+  catch{try{ok=document.execCommand('copy')}catch{}}
+  notice.textContent=ok?'Скопировано':'Нажмите Ctrl+C';
+};
+update();
+</script></body></html>"""
+
+
+def write_review(folder: Path, scenes: list[dict], windows: dict) -> Path:
+    """Write at most ten candidates. Leave unreviewed scenes explicitly unscored."""
+    selected = sorted(scenes, key=lambda scene: -scene["score"])[:10]
+    path = folder / "review.html"
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(_HEAD)
+        for number, scene in enumerate(selected, 1):
+            stream.write(_card(number, scene, windows))
+        stream.write(_TAIL)
+    return path

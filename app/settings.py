@@ -2,7 +2,7 @@
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,26 +31,49 @@ class Runtime:
 
 
 @dataclass(frozen=True, slots=True)
+class Laughter:
+    candidate: float = 0.05
+    confident: float = 0.10
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.candidate) not in (int, float)
+            or type(self.confident) not in (int, float)
+            or not 0 < self.candidate < self.confident <= 1
+        ):
+            raise ConfigError("В laughter требуется 0 < candidate < confident <= 1.")
+        object.__setattr__(self, "candidate", float(self.candidate))
+        object.__setattr__(self, "confident", float(self.confident))
+
+
+@dataclass(frozen=True, slots=True)
 class Settings:
     tracks: Tracks
     runtime: Runtime
     log_level: str
     source_bin: str = "footage"
+    laughter: Laughter = Laughter()
 
 
 class _SettingsLoader(yaml.SafeLoader):
     def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
-        # Only maps, strings and integers are needed. Reject merge keys and other tags.
+        # Reject merge keys and tags outside the supported configuration types.
         valid = (
             isinstance(node, yaml.MappingNode) and node.tag == "tag:yaml.org,2002:map"
         ) or (
             isinstance(node, yaml.ScalarNode)
-            and node.tag in ("tag:yaml.org,2002:str", "tag:yaml.org,2002:int")
+            and node.tag in (
+                "tag:yaml.org,2002:str", "tag:yaml.org,2002:int", "tag:yaml.org,2002:float"
+            )
         )
         if not valid:
-            raise ConfigError("Допустимы только разделы YAML, строки и целые числа.")
+            raise ConfigError("Допустимы только разделы YAML, строки и числа.")
         if node.tag == "tag:yaml.org,2002:int" and not re.fullmatch(r"0|[1-9][0-9]*", node.value):
             raise ConfigError("Используйте десятичные числа без знака и ведущих нулей.")
+        if node.tag == "tag:yaml.org,2002:float" and not re.fullmatch(
+            r"(?:0|[1-9][0-9]*)?\.[0-9]+(?:[eE][+-]?[0-9]+)?", node.value
+        ):
+            raise ConfigError("Запишите дробное число через десятичную точку.")
         return super().construct_object(node, deep=deep)
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[str, object]:
@@ -114,7 +137,9 @@ def load_settings(path: Path) -> Settings:
 
     if isinstance(data, dict):
         data.setdefault("source_bin", "footage")
-    root = _section(data, "корня YAML", {"tracks", "runtime", "logging", "source_bin"})
+        data.setdefault("laughter", asdict(Laughter()))
+    root = _section(data, "корня YAML", {"tracks", "runtime", "logging", "source_bin", "laughter"})
+    laughter = Laughter(**_section(root["laughter"], "laughter", {"candidate", "confident"}))
     source_bin = root["source_bin"]
     if (
         not isinstance(source_bin, str) or not source_bin.isprintable()
@@ -127,4 +152,4 @@ def load_settings(path: Path) -> Settings:
     level = _section(root["logging"], "logging", {"level"})["level"]
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
         raise ConfigError("Проверьте уровень logging.level.")
-    return Settings(tracks, runtime, level, source_bin)
+    return Settings(tracks, runtime, level, source_bin, laughter)

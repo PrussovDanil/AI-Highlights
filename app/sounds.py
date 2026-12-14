@@ -6,13 +6,14 @@ import hashlib
 import json
 import sys
 import tempfile
+from dataclasses import asdict
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 from app.audio import RATE
 from app.events import Event, write_event
-from app.settings import ConfigError, Settings, load_settings
+from app.settings import ConfigError, Laughter, Settings, load_settings
 from app.sound_review import write_review
 from app.speech_input import SpeechInputError, load_window
 
@@ -84,16 +85,18 @@ def frames(session: Any, audio: Any) -> Any:
 
 def candidates(
     scores: Any, names: list[str], role: str, obs: int, origin: Fraction,
-    length: int, threshold: float,
+    length: int, threshold: float, laughter: Laughter | None = None,
 ) -> list[dict]:
     categories = GAME if role == "game" else VOICE
     events = []
     for category, indices in categories.items():
+        limits = laughter if category == "laughter" else None
+        cutoff = limits.candidate if limits else threshold
         current = None
         for i, row in enumerate(scores):
             label = max(indices, key=lambda k: row[k])
             score = float(row[label])
-            if score < threshold:
+            if score < cutoff:
                 current = None
                 continue
             start = float(origin + Fraction(i * HOP, RATE))
@@ -104,6 +107,8 @@ def candidates(
             current["end"] = end
             if score > current["score"]:
                 current.update(score=score, peak=(start + end) / 2, label=names[label])
+                if limits:
+                    current["tier"] = "confident" if score >= limits.confident else "candidate"
     return events
 
 
@@ -121,11 +126,12 @@ def run(manifest: Path, settings: Settings, start: int, seconds: int, threshold:
         if len(audio):
             events.extend(candidates(
                 frames(session, audio), names, role, getattr(settings.tracks, role),
-                origin, len(audio), threshold,
+                origin, len(audio), threshold, settings.laughter,
             ))
     events.sort(key=lambda event: event["start"])
     data = {
         "model": "YAMNet", "model_sha256": MODEL, "threshold": threshold,
+        "laughter": asdict(settings.laughter),
         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "start": start, "seconds": seconds, "sample_rate": RATE,
         "coverage": coverage, "events": events,
@@ -146,7 +152,7 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--seconds", type=int, default=60)
-    parser.add_argument("--threshold", type=float, default=0.2)
+    parser.add_argument("--threshold", type=float, default=0.2, help="Порог звуков кроме смеха")
     args = parser.parse_args()
     level = "INFO"
     event = Event.SOUNDS_FAILED

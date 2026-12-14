@@ -14,5 +14,9 @@ runtime:
   compute_type: float16
   model: large-v3-turbo
 
+laughter:
+  candidate: 0.05
+  confident: 0.10
+
 logging:
   level: INFO
