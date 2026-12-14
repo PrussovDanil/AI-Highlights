@@ -13,6 +13,8 @@ class Event(Enum):
     CONFIG_INVALID = (logging.ERROR, "config.invalid")
     MEDIA_VALID = (logging.INFO, "media.valid")
     MEDIA_FAILED = (logging.ERROR, "media.failed")
+    AUDIO_READY = (logging.INFO, "audio.ready")
+    AUDIO_FAILED = (logging.ERROR, "audio.failed")
 
 
 class _EventHandler(RotatingFileHandler):
