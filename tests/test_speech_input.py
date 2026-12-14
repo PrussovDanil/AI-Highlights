@@ -71,6 +71,21 @@ class SpeechInputTests(unittest.TestCase):
         with self.assertRaises(SpeechInputError):
             self.read()
 
+    def test_game_is_opt_in_and_other_is_never_loaded(self) -> None:
+        self.read()
+        with self.assertRaises(SpeechInputError):
+            load_window(self.manifest, self.tracks, 0, 1, include_game=True)
+        game = json.loads(json.dumps(self.rows[0]).replace("discord", "game"))
+        game["obs"] = 3
+        for original, target in zip(self.rows[0]["chunks"], game["chunks"], strict=True):
+            (self.manifest.parent / target["file"]).write_bytes(
+                (self.manifest.parent / original["file"]).read_bytes()
+            )
+        self.rows.extend([game, {"role": "other", "obs": 4}])
+        self.assertEqual(set(self.read()), {"microphone", "discord"})
+        windows = load_window(self.manifest, self.tracks, 0, 1, include_game=True)
+        self.assertEqual(set(windows), {"microphone", "discord", "game"})
+
     def test_reject_modified_chunk(self) -> None:
         chunk = self.rows[0]["chunks"][1]
         for key, value in [

@@ -186,7 +186,8 @@ manifest.json считается незавершённой. Автоматич�
 
 ## Распознавание русской речи
 
-Нужны зависимости из requirements-gpu.txt и локальная модель. Для сравнения
+Нужны зависимости из requirements-gpu.txt и локальная модель. Основная модель
+в config.example.yaml — `large-v3-turbo`. Для сравнения
 с Tiny можно один раз скачать [Small](https://huggingface.co/Systran/faster-whisper-small).
 
 ```cmd
@@ -206,7 +207,7 @@ Large-v3-Turbo. Если модели уже находятся в models, за�
 
 ```cmd
 set /p "MANIFEST=Audio manifest path: "
-.venv\Scripts\python.exe -X utf8 -m app.speech "%MANIFEST%" --start 1170 --seconds 60 --model small
+.venv\Scripts\python.exe -X utf8 -m app.speech "%MANIFEST%" --start 1170 --seconds 60
 ```
 
 Начало задаётся целыми секундами от нуля, длина окна от 1 до 600 секунд.
@@ -227,6 +228,36 @@ set /p "MANIFEST=Audio manifest path: "
 или низкую уверенность. Слова не удаляются. Оценки времени даёт модель, их
 точность не равна точности карты WAV. Расшифровки содержат частные разговоры,
 храните их локально.
+
+## Смех и звуки игры
+
+Для этого этапа нужны NumPy и ONNX Runtime из requirements-gpu.txt.
+Модуль работает на CPU, отдельный запуск Whisper и открытый Resolve не нужны.
+Один раз загрузите [YAMNet ONNX](https://huggingface.co/audiomagic/yamnet-onnx).
+Программа проверяет контрольные суммы модели и таблицы классов.
+
+```cmd
+.venv\Scripts\hf.exe download audiomagic/yamnet-onnx --revision f25b741c2f0bdc6d7e6db24b5fddda23347dbafd --local-dir models\yamnet yamnet.onnx yamnet_class_map.csv LICENSE README.md
+```
+
+Укажите локальную карту аудио этапа 6 и интервал от 1 до 600 секунд.
+
+```cmd
+set /p "MANIFEST=Audio manifest path: "
+.venv\Scripts\python.exe -X utf8 -m app.sounds "%MANIFEST%" --start 1170 --seconds 600 --threshold 0.2
+```
+
+Микрофон и Discord проверяются независимо на смех, возгласы, резкие вдохи
+и вздохи. На роли game ищутся звуки игры. Роль other исключена. Обработка
+идёт по всему звуку без фильтра речи. Шаг 0,48 с, номинальное окно 0,96 с.
+Соседние срабатывания одной категории на одной дорожке объединяются.
+Разные категории могут описывать одно событие. Оценка модели не равна
+вероятности того, что эпизод смешной. Порог 0,2 предварительный.
+
+В workspace/sounds-* создаются events.json со всеми кандидатами и временем
+от начала исходного видео, review.html с выборкой до 36 фрагментов и
+laughter.html с выборкой до 36 эпизодов смеха. Обе страницы содержат
+аудио для локальной проверки. Не публикуйте их.
 
 ## План обработки
 

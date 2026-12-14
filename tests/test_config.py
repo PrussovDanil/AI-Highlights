@@ -61,7 +61,7 @@ class ConfigTests(unittest.TestCase):
             ("gpu_index: 0", "gpu_index: -1"), ("cuda", "cpu"),
             ("gpu_index: 0", "gpu_index: 1:05"), ("threads: 2", "threads: 010"),
             ("threads: 2", "threads: !!int '_1'"),
-            ("tiny", CANARY), ("INFO", "verbose"), ("tracks:", CANARY + ":"),
+            ("large-v3-turbo", CANARY), ("INFO", "verbose"), ("tracks:", CANARY + ":"),
         ]:
             with self.subTest(old=old, new=new), self.assertRaises(ConfigError):
                 self.config.write_text(EXAMPLE.replace(old, new), encoding="utf-8")
@@ -74,6 +74,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(load_settings(self.config).source_bin, expected)
 
     def test_cpu_mode(self) -> None:
+        self.assertEqual(load_settings(self.config).runtime.model, "large-v3-turbo")
         cpu = EXAMPLE.replace("cuda", "cpu").replace("float16", "int8")
         self.config.write_text(cpu, encoding="utf-8-sig")
         self.assertEqual(load_settings(self.config).runtime.compute_type, "int8")

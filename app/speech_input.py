@@ -80,7 +80,7 @@ def _read_track(
 
 
 def load_window(
-    manifest: Path, tracks: Tracks, start: int, seconds: int
+    manifest: Path, tracks: Tracks, start: int, seconds: int, *, include_game: bool = False
 ) -> dict[str, tuple[Fraction, np.ndarray]]:
     """Return (first sample time, mono float32) for each role in [start, start+seconds).
 
@@ -101,14 +101,15 @@ def load_window(
         origin = _clock(data["video"])
         rows = data["tracks"]
         by_role = {row["role"]: row for row in rows}
-        if len(by_role) != len(rows) or not set(SPEECH_ROLES) <= by_role.keys():
-            raise SpeechInputError("Нужны отдельные дорожки микрофона и Discord.")
-        for role in SPEECH_ROLES:
+        roles = (*SPEECH_ROLES, "game") if include_game else SPEECH_ROLES
+        if len(by_role) != len(rows) or not set(roles) <= by_role.keys():
+            raise SpeechInputError("В карте нет всех необходимых дорожек.")
+        for role in roles:
             if _integer(by_role[role]["obs"]) != getattr(tracks, role):
                 raise SpeechInputError("Назначение дорожек изменилось. Обновите карту частей.")
         return {
             role: _read_track(folder, by_role[role], origin, start, seconds)
-            for role in SPEECH_ROLES
+            for role in roles
         }
     except SpeechInputError:
         raise
