@@ -61,7 +61,7 @@ def _card(number: int, scene: dict, windows: dict) -> str:
     doubts = "".join(f"<li>{escape(s)}</li>" for s in scene["doubts"])
     buttons = "".join(
         f'<button aria-pressed="false">{verdict}</button>'
-        for verdict in ("Удачно", "Мимо", "Поправить границы")
+        for verdict in ("Оставить", "Мимо", "Не уверен")
     )
     return f"""<article data-time="{interval}">
     <header><h2>Сцена {number:02d}</h2><span class="time">{interval}</span>
@@ -112,7 +112,7 @@ border:1px solid #415267;border-radius:10px;color:inherit;padding:10px;font:15px
 progress{display:none}.time{order:3;width:100%;font-size:14px}}
 </style></head><body>
 <strong>AI HIGHLIGHTS</strong><h1>Отбор сцен</h1>
-<p>Оцените завязку, пик и реакцию. Баллы показывают порядок отбора.
+<p>Стоит ли сохранить момент для монтажа? Границы черновые и не влияют на баллы.
 Микрофон звучит левее, Discord правее, игра тише по центру.
 Нажмите на время реплики, чтобы перейти к ней.</p>
 <small>В странице есть фрагменты записи. В чат копируются только оценки, время и комментарии.
@@ -167,13 +167,15 @@ update();
 </script></body></html>"""
 
 
-def write_review(folder: Path, scenes: list[dict], windows: dict) -> Path:
-    """Write at most ten candidates. Leave unreviewed scenes explicitly unscored."""
-    selected = sorted(scenes, key=lambda scene: -scene["score"])[:10]
+def write_review(folder: Path, scenes: list[dict], windows: dict, *, speech_only=False) -> Path:
+    """Show ten overall picks or up to twenty additional speech candidates."""
+    limit = 20 if speech_only else 10
+    selected = sorted(scenes, key=lambda scene: -scene["score"])[:limit]
     path = folder / "review.html"
     with path.open("x", encoding="utf-8") as stream:
-        stream.write(_HEAD)
+        heading = "Моменты по репликам" if speech_only else "Отбор сцен"
+        stream.write(_HEAD.replace("Отбор сцен", heading))
         for number, scene in enumerate(selected, 1):
             stream.write(_card(number, scene, windows))
-        stream.write(_TAIL)
+        stream.write(_TAIL.replace("Оценки сцен", "Оценки по репликам") if speech_only else _TAIL)
     return path

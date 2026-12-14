@@ -2,7 +2,7 @@
 
 from math import isfinite
 
-ALGORITHM_VERSION = "local-v1"
+ALGORITHM_VERSION = "local-v3"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
@@ -116,7 +116,6 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
     for boundary, label in ((begin, "начала"), (finish, "конца")):
         if boundary in (left, right) or any(r["start"] < boundary < r["end"] for r in included):
             doubts.append(f"{_time(boundary)} — проверьте границу {label} сцены.")
-            score -= 4
     return dict(start=begin, end=finish, peak=peak["peak"], score=score,
                 reasons=reasons, doubts=doubts)
 

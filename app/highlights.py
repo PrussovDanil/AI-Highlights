@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app.audio import RATE
 from app.events import Event, write_event
+from app.moments import extra_scenes
 from app.scene_review import write_review
 from app.scoring import ALGORITHM_VERSION, VOICES, select_scenes
 from app.settings import ConfigError, Settings, load_settings
@@ -112,6 +113,10 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
             matched[event["feedback"]] += 1
     scenes = select_scenes(segments, sounds["events"], start, end)
     for scene in scenes:
+        scene["kind"] = "laughter"
+    additional = extra_scenes(segments, sounds["events"], scenes, start, end)
+    scenes = sorted(scenes + additional, key=lambda s: (-s["score"], s["start"]))
+    for scene in scenes:
         def overlaps(row):
             return row["start"] < scene["end"] and row["end"] > scene["start"]
 
@@ -126,6 +131,10 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
     folder = Path(tempfile.mkdtemp(dir=root, prefix="highlights-"))
     (folder / "scenes.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    if additional:
+        extra = folder / "speech"
+        extra.mkdir()
+        print(write_review(extra, additional, windows, speech_only=True))
     return write_review(folder, scenes, windows)
 
 

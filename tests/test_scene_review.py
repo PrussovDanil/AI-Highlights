@@ -59,7 +59,7 @@ class SceneReviewTests(unittest.TestCase):
         self.assertIn("проверьте &amp; уточните", page)
         self.assertEqual(page.count("<script>"), 1)
         self.assertNotIn("https:", page)
-        self.assertIn("Поправить границы", page)
+        self.assertIn("Оставить", page)
         self.assertIn("Скопировать оценки", page)
 
     def test_ranking_limit(self) -> None:

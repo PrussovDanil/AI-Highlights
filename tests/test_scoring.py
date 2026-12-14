@@ -13,6 +13,13 @@ def line(start: float, end: float, role: str = "discord", review: bool = False) 
 
 
 class ScoringTests(unittest.TestCase):
+    def test_boundary_warning_does_not_reduce_priority(self):
+        events = [sound(10, tier="confident")]
+        full, = select_scenes([], events, 0, 20)
+        clipped, = select_scenes([], events, 9, 11)
+        self.assertEqual(full["score"], clipped["score"])
+        self.assertTrue(any("границу" in note for note in clipped["doubts"]))
+
     def test_noise_and_rejected_laughter(self):
         noise = [sound(7, "game", name) for name in ("glass", "impact", "explosion")]
         laugh = sound(8, tier="confident")
