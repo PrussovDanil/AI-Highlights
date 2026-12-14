@@ -193,6 +193,14 @@ manifest.json считается незавершённой. Автоматич�
 .venv\Scripts\hf.exe download Systran/faster-whisper-small --revision 536b0662742c02347bc0e980a01041f333bce120 --local-dir models\small config.json model.bin tokenizer.json vocabulary.txt
 ```
 
+Для повторения сравнения на RTX 4060 можно отдельно загрузить Medium и
+Large-v3-Turbo. Если модели уже находятся в models, загрузку пропустите.
+
+```cmd
+.venv\Scripts\hf.exe download Systran/faster-whisper-medium --revision 08e178d48790749d25932bbc082711ddcfdfbc4f --local-dir models\medium config.json model.bin tokenizer.json vocabulary.txt
+.venv\Scripts\hf.exe download mobiuslabsgmbh/faster-whisper-large-v3-turbo --revision 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf --local-dir models\large-v3-turbo config.json model.bin preprocessor_config.json tokenizer.json vocabulary.json
+```
+
 Укажите путь к manifest.json или verified.json из этапа извлечения. В этом
 примере распознаётся минута с 19:30 до 20:30 на шкале исходного видео.
 
