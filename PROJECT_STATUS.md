@@ -31,4 +31,18 @@ set "RESOLVE_SCRIPT_LIB=C:\Program Files\Blackmagic Design\DaVinci Resolve\fusio
 set "PYTHONPATH=%RESOLVE_SCRIPT_API%\Modules;%PYTHONPATH%"
 ```
 
-По решению владельца PrussovDanil/AI-Highlights остаётся публичным. После проверки отправки согласовать первый модуль диагностики.
+По решению владельца PrussovDanil/AI-Highlights остаётся публичным.
+Первый коммит c45bc04 подтверждён на origin/main.
+
+## Этап 2. Базовая диагностика Windows
+
+Команды диагностики и тестов приведены в README. Модуль app.diagnostics
+выполнил все шесть проверок на ноутбуке. CPU и число логических процессоров,
+объём видимой памяти и свободное место сверены с CIM и Get-PSDrive.
+Драйвер и объём VRAM совпали с прямым вызовом nvidia-smi.
+FFmpeg и FFprobe сообщили версию 9.1-full_build-www.gyan.dev.
+При указании несуществующего каталога получен JSON с ошибкой Disk и кодом 1,
+остальные проверки выполнены. Прошли 6 тестов unittest, pip check без конфликтов.
+
+Следующая отдельная проверка — вычисления на GPU и совместимость библиотек.
+CUDA, cuDNN, CTranslate2 и PyTorch ещё не проверены. Декодирование медиа не тестировалось.
