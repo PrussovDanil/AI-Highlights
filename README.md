@@ -41,6 +41,29 @@ FFmpeg и FFprobe проверяются запуском с -version. Тайм�
 2 — неподдерживаемую ОС или неверные аргументы. Отсутствие датчика температуры
 допускается. Это разовый замер без нагрузочных тестов и проверки библиотек CUDA.
 
+## Проверка CUDA и Faster Whisper (по желанию)
+
+Для Windows x64 и Python 3.11. Пропустите установку, если окружение уже подготовлено.
+Первый запуск без модели создаёт контекст cuDNN и проверяет поддержку FP16 в
+CTranslate2. Каталоги DLL добавляются в PATH только дочернего процесса.
+
+```cmd
+.venv\Scripts\python.exe -m pip install -r requirements-gpu.txt
+.venv\Scripts\python.exe -m app.gpu_check
+```
+
+Для полного теста один раз загрузите [модель tiny](https://huggingface.co/Systran/faster-whisper-tiny).
+Если она уже в models\tiny, выполните только последнюю команду.
+
+```cmd
+.venv\Scripts\hf.exe download Systran/faster-whisper-tiny --revision d90ca5fe260221311c53c58e660288d3deb8d356 --local-dir models\tiny config.json model.bin tokenizer.json vocabulary.txt
+.venv\Scripts\python.exe -m app.gpu_check --model models\tiny
+```
+
+Тест обрабатывает секунду синтетического тона через Faster Whisper на GPU.
+Текст не оценивается. Код 0 означает успешную проверку выбранного режима,
+1 — ошибку или превышение лимита 120 секунд. PyTorch для теста не нужен.
+
 ## План обработки
 
 Типичный вход OBS — MP4 H.264, 1080p60, Rec.709, четыре стереопотока AAC 48 кГц.
