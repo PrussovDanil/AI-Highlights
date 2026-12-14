@@ -1,0 +1,198 @@
+"""Local Russian speech recognition for short, independently timed OBS tracks."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from fractions import Fraction
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any
+
+from app.audio import RATE
+from app.events import Event, write_event
+from app.gpu_check import configure_cuda
+from app.settings import ConfigError, Settings, load_settings
+from app.speech_input import SpeechInputError, load_window
+
+VAD = dict(min_silence_duration_ms=550, speech_pad_ms=200, max_speech_duration_s=26)
+DECODING = dict(
+    language="ru", word_timestamps=True, beam_size=5, temperature=0.0,
+    condition_on_previous_text=False, vad_filter=False, no_repeat_ngram_size=4,
+    repetition_penalty=1.1,
+)
+
+
+def groups(intervals: list[dict]) -> list[tuple[int, int]]:
+    """Keep short pauses intact. Decode each sample at most once per track."""
+    spans: list[tuple[int, int]] = []
+    for interval in intervals:
+        left, right = interval["start"], interval["end"]
+        if spans and left - spans[-1][1] <= 2 * RATE and right - spans[-1][0] <= 28 * RATE:
+            spans[-1] = spans[-1][0], right
+        else:
+            spans.append((left, right))
+    return spans
+
+
+def detect(origin: Fraction, audio: Any) -> dict:
+    from faster_whisper.vad import get_speech_timestamps
+
+    intervals = get_speech_timestamps(audio, **VAD) if len(audio) else []
+    return {
+        "origin_seconds": str(origin), "samples": len(audio),
+        "vad": [{"start": int(x["start"]), "end": int(x["end"])} for x in intervals],
+        "status": "speech" if intervals else ("no_speech" if len(audio) else "missing"),
+    }
+
+
+def recognize(model: Any, role: str, audio: Any, plan: dict) -> dict:
+    origin = Fraction(plan["origin_seconds"])
+    segments, gaps = [], []
+    for left, right in groups(plan["vad"]):
+        # Restore original positions directly, without concatenating disjoint spans.
+        def timestamp(seconds: float) -> float:
+            pos = min(right, max(left, left + round(seconds * RATE)))
+            return float(origin + Fraction(pos, RATE))
+
+        decoded, _ = model.transcribe(audio[left:right], **DECODING)
+        for seg in decoded:
+            if not seg.text.strip():
+                continue
+            words = [
+                {"word": w.word, "start": timestamp(w.start), "end": timestamp(w.end),
+                 "probability": w.probability}
+                for w in seg.words or []
+            ]
+            start, end = timestamp(seg.start), timestamp(seg.end)
+            flags = []
+            if re.search(r"(.)\1{7,}|\b(\w+)(?:\W+\2\b){3,}", seg.text.casefold()):
+                flags.append("repetition")
+            if (
+                not words or end <= start or len(words) > 8 * (end - start) + 2
+                or any(w["end"] <= w["start"] for w in words)
+            ):
+                flags.append("timing")
+            if seg.avg_logprob < -1 or seg.no_speech_prob > 0.6:
+                flags.append("low_confidence")
+            segments.append({
+                "role": role, "start": start, "end": end, "review": flags,
+                "text": seg.text.strip(), "avg_logprob": seg.avg_logprob,
+                "no_speech_prob": seg.no_speech_prob, "words": words,
+            })
+    for interval in plan["vad"]:
+        start = float(origin + Fraction(interval["start"], RATE))
+        end = float(origin + Fraction(interval["end"], RATE))
+        if not any(s["start"] < end and s["end"] > start for s in segments):
+            gaps.append({"start": start, "end": end})
+    return {**plan, "segments": segments, "unrecognized": gaps}
+
+
+def write_json(path: Path, data: dict) -> None:
+    payload = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2)
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(payload)
+
+
+def readable(tracks: dict) -> str:
+    def clock(value: float) -> str:
+        minutes, ms = divmod(round(value * 1000), 60000)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours:02}:{minutes:02}:{ms // 1000:02}.{ms % 1000:03}"
+
+    lines = []
+    for role, track in tracks.items():
+        label = "Микрофон" if role == "microphone" else "Discord"
+        for segment in track["segments"] + track["unrecognized"]:
+            start, end = segment["start"], segment["end"]
+            text = segment.get("text", "[речь не распознана]")
+            flag = "[проверить] " if segment.get("review") else ""
+            lines.append((start, f"{clock(start)} – {clock(end)}  {label}  {flag}{text}"))
+    return "\n".join(line for _, line in sorted(lines)) + "\n"
+
+
+def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str) -> Path:
+    if not 1 <= seconds <= 600:
+        raise SpeechInputError("Выберите от 1 до 600 секунд.")
+    windows = load_window(manifest, settings.tracks, start, seconds)
+    if not any(len(audio) for _, audio in windows.values()):
+        raise SpeechInputError("Окно за пределами обеих дорожек.")
+    runtime = settings.runtime
+    folder = Path("models") / name
+    if not all((folder / file).is_file() for file in ("model.bin", "tokenizer.json", "config.json")):
+        raise SpeechInputError("Нет локальной модели. Проверьте каталог models.")
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    if runtime.device == "cuda":
+        configure_cuda()
+    from faster_whisper import WhisperModel
+
+    root = Path("workspace")
+    root.mkdir(exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="speech-", dir=root))
+    plans = {role: detect(*window) for role, window in windows.items()}
+    data = {
+        "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        "start": start, "seconds": seconds, "sample_rate": RATE, "vad_options": VAD,
+        "tracks": plans,
+    }
+    write_json(out / "vad.json", data)
+    with (folder / "model.bin").open("rb") as weights:
+        digest = hashlib.file_digest(weights, "sha256").hexdigest()
+    before = time.perf_counter()
+    model = WhisperModel(
+        str(folder), device=runtime.device, device_index=runtime.gpu_index,
+        compute_type=runtime.compute_type, cpu_threads=runtime.cpu_threads,
+        num_workers=1, local_files_only=True,
+    )
+    loaded = time.perf_counter()
+    results = {}
+    for role, (_, audio) in windows.items():
+        results[role] = recognize(model, role, audio, plans[role])
+    data.update(
+        tracks=results, model=name, model_sha256=digest, decoding=DECODING,
+        faster_whisper=version("faster-whisper"), ctranslate2=version("ctranslate2"),
+        device=model.model.device, compute_type=model.model.compute_type,
+        load_seconds=loaded - before, inference_seconds=time.perf_counter() - loaded,
+    )
+    (out / "transcript.txt").write_text(readable(results), encoding="utf-8")
+    target = out / "transcript.json"
+    write_json(target, data)
+    return target
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Локальное распознавание микрофона и Discord")
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--seconds", type=int, default=60)
+    parser.add_argument("--model", choices=("tiny", "base", "small", "medium", "large-v3",
+                                            "large-v3-turbo"))
+    parser.add_argument("--config", type=Path, default=Path("config.yaml"))
+    args = parser.parse_args()
+    level = "INFO"
+    event = Event.SPEECH_FAILED
+    try:
+        settings = load_settings(args.config)
+        level = settings.log_level
+        path = run(args.manifest, args.start, args.seconds, settings,
+                   args.model or settings.runtime.model)
+        print(path)
+        event = Event.SPEECH_READY
+    except (ConfigError, SpeechInputError) as exc:
+        print(exc, file=sys.stderr)
+    except (RuntimeError, ValueError, OSError, ImportError):
+        print("Проверьте зависимости, модель, доступ к workspace и свободную память.", file=sys.stderr)
+    try:
+        write_event(event, level)
+    except OSError:
+        print("Не удалось записать журнал.", file=sys.stderr)
+        return 2
+    return int(event is Event.SPEECH_FAILED)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

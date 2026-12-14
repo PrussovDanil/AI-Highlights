@@ -15,6 +15,8 @@ class Event(Enum):
     MEDIA_FAILED = (logging.ERROR, "media.failed")
     AUDIO_READY = (logging.INFO, "audio.ready")
     AUDIO_FAILED = (logging.ERROR, "audio.failed")
+    SPEECH_READY = (logging.INFO, "speech.ready")
+    SPEECH_FAILED = (logging.ERROR, "speech.failed")
 
 
 class _EventHandler(RotatingFileHandler):
