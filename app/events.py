@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 class Event(Enum):
+    RESOURCE_PAUSE = (logging.WARNING, "resource.pause")
+    RESOURCE_RESUME = (logging.INFO, "resource.resume")
+    RESOURCE_SLOW = (logging.INFO, "resource.slow")
+    RESOURCE_STOP = (logging.ERROR, "resource.stop")
     CONFIG_VALID = (logging.INFO, "config.valid")
     CONFIG_INVALID = (logging.ERROR, "config.invalid")
     MEDIA_VALID = (logging.INFO, "media.valid")

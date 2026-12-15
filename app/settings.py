@@ -28,6 +28,7 @@ class Runtime:
     gpu_index: int
     compute_type: str
     model: str
+    profile: str = "standard"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +104,11 @@ def _tracks(data: object) -> Tracks:
 
 def _runtime(data: object) -> Runtime:
     fields = {"cpu_threads", "device", "gpu_index", "compute_type", "model"}
-    runtime = _section(data, "runtime", fields)
+    if isinstance(data, dict):
+        data.setdefault("profile", "standard")
+    runtime = _section(data, "runtime", fields | {"profile"})
+    if runtime["profile"] not in ("standard", "gentle"):
+        raise ConfigError("Выберите профиль standard или gentle.")
     threads = runtime["cpu_threads"]
     limit = os.cpu_count()
     if type(threads) is not int or threads < 1 or (limit is not None and threads > limit):
@@ -119,6 +124,8 @@ def _runtime(data: object) -> Runtime:
         raise ConfigError("Режим runtime.compute_type несовместим с выбранным устройством.")
     if runtime["model"] not in ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"):
         raise ConfigError("Проверьте название модели runtime.model.")
+    if runtime["profile"] == "gentle":
+        runtime["cpu_threads"] = min(threads, 2)
     return Runtime(**runtime)
 
 

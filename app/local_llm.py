@@ -9,7 +9,9 @@ import time
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
+
+from app.resources import unchecked
 
 MODEL = Path("models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
 SHA256 = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
@@ -49,7 +51,8 @@ class LocalModel:
 
 
 @contextmanager
-def local_model(threads: int, device: str) -> Iterator[LocalModel]:
+def local_model(threads: int, device: str,
+                checkpoint: Callable[[], None] = unchecked) -> Iterator[LocalModel]:
     with MODEL.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != SHA256:
             raise ValueError("Model checksum mismatch")
@@ -60,6 +63,7 @@ def local_model(threads: int, device: str) -> Iterator[LocalModel]:
     args = [str(SERVER.resolve()), "-m", str(MODEL.resolve()), "--host", HOST, "--port", str(port),
             "--api-key", api.token, "-c", "4096", "-np", "1", "-t", str(threads),
             "--reasoning", "off", "--device", device, "-ngl", "0" if device == "none" else "99"]
+    checkpoint()
     with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           stdin=subprocess.DEVNULL) as proc:
         try:

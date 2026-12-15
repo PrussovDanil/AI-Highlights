@@ -6,11 +6,13 @@ import json
 import math
 import tempfile
 import time
+from collections.abc import Callable
 from http.client import HTTPException
 from pathlib import Path
 
 from app.events import Event, write_event
 from app.local_llm import SHA256, local_model
+from app.resources import ResourceError, monitor, unchecked
 from app.settings import load_settings, ConfigError
 
 VERSION = "dialogue-v3"
@@ -62,7 +64,8 @@ def validate(answer: dict, rows: list[dict]) -> dict:
     return dict(answer, anchor=anchor)
 
 
-def run(scenes: Path, transcript: Path, threads: int, device: str) -> Path:
+def run(scenes: Path, transcript: Path, threads: int, device: str,
+        checkpoint: Callable[[], None] = unchecked) -> Path:
     source, raw = scenes.read_bytes(), transcript.read_bytes()
     report, speech = json.loads(source), json.loads(raw)
     if (report["transcript_sha256"] != hashlib.sha256(raw).hexdigest()
@@ -72,7 +75,7 @@ def run(scenes: Path, transcript: Path, threads: int, device: str) -> Path:
                     for s in speech["tracks"][role]["segments"]), key=lambda s: s["start"])
     started = time.monotonic()
     results = []
-    with local_model(threads, device) as model:
+    with local_model(threads, device, checkpoint) as model:
         for i, block in enumerate(report["shortlist"], 1):
             rows = context(lines, block)
             result = dict(number=i, start=block["start"], end=block["end"])
@@ -81,6 +84,7 @@ def run(scenes: Path, transcript: Path, threads: int, device: str) -> Path:
             else:
                 compact = [f"{r['id']} {r['phase']} {r['role']}: {r['text']}" for r in rows]
                 ids = [r["id"] for r in rows if r["phase"] == "блок"]
+                checkpoint()
                 reply = model.chat(PROMPT, {"lines": compact}, schema(ids))
                 result.update(status="ok", **validate(reply, rows))
             results.append(result)
@@ -105,9 +109,15 @@ def main() -> int:
     args = parser.parse_args()
     try:
         settings = load_settings(args.config)
-        print(run(args.scenes, args.transcript, settings.runtime.cpu_threads, args.device))
+        runtime = settings.runtime
+        with monitor(runtime.profile, runtime.gpu_index) as check:
+            print(run(args.scenes, args.transcript, runtime.cpu_threads, args.device, check))
         write_event(Event.DIALOGUE_READY, settings.log_level)
         return 0
+    except ResourceError as exc:
+        print(exc)
+        write_event(Event.DIALOGUE_FAILED)
+        return 1
     except (ConfigError, OSError, ValueError, RuntimeError, TypeError, LookupError, HTTPException):
         print("Проверьте локальные файлы, ответ модели и доступность устройства.")
         write_event(Event.DIALOGUE_FAILED)

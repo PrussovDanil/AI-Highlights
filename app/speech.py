@@ -11,11 +11,12 @@ import time
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.audio import RATE
 from app.events import Event, write_event
 from app.gpu_check import configure_cuda
+from app.resources import ResourceError, monitor, unchecked
 from app.settings import ConfigError, Settings, load_settings
 from app.speech_input import SpeechInputError, load_window
 
@@ -50,7 +51,8 @@ def detect(origin: Fraction, audio: Any) -> dict:
     }
 
 
-def recognize(model: Any, role: str, audio: Any, plan: dict) -> dict:
+def recognize(model: Any, role: str, audio: Any, plan: dict,
+              checkpoint: Callable[[], None] = unchecked) -> dict:
     origin = Fraction(plan["origin_seconds"])
     segments, gaps = [], []
     for left, right in groups(plan["vad"]):
@@ -59,6 +61,7 @@ def recognize(model: Any, role: str, audio: Any, plan: dict) -> dict:
             pos = min(right, max(left, left + round(seconds * RATE)))
             return float(origin + Fraction(pos, RATE))
 
+        checkpoint()
         decoded, _ = model.transcribe(audio[left:right], **DECODING)
         for seg in decoded:
             if not seg.text.strip():
@@ -115,7 +118,8 @@ def readable(tracks: dict) -> str:
     return "\n".join(line for _, line in sorted(lines)) + "\n"
 
 
-def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str) -> Path:
+def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
+        checkpoint: Callable[[], None] = unchecked) -> Path:
     if not 1 <= seconds <= 600:
         raise SpeechInputError("Выберите от 1 до 600 секунд.")
     windows = load_window(manifest, settings.tracks, start, seconds)
@@ -133,7 +137,10 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str)
     root = Path("workspace")
     root.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="speech-", dir=root))
-    plans = {role: detect(*window) for role, window in windows.items()}
+    plans = {}
+    for role, window in windows.items():
+        checkpoint()
+        plans[role] = detect(*window)
     data = {
         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "start": start, "seconds": seconds, "sample_rate": RATE, "vad_options": VAD,
@@ -142,6 +149,7 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str)
     write_json(out / "vad.json", data)
     with (folder / "model.bin").open("rb") as weights:
         digest = hashlib.file_digest(weights, "sha256").hexdigest()
+    checkpoint()
     before = time.perf_counter()
     model = WhisperModel(
         str(folder), device=runtime.device, device_index=runtime.gpu_index,
@@ -151,7 +159,7 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str)
     loaded = time.perf_counter()
     results = {}
     for role, (_, audio) in windows.items():
-        results[role] = recognize(model, role, audio, plans[role])
+        results[role] = recognize(model, role, audio, plans[role], checkpoint)
     data.update(
         tracks=results, model=name, model_sha256=digest, decoding=DECODING,
         faster_whisper=version("faster-whisper"), ctranslate2=version("ctranslate2"),
@@ -178,11 +186,12 @@ def main() -> int:
     try:
         settings = load_settings(args.config)
         level = settings.log_level
-        path = run(args.manifest, args.start, args.seconds, settings,
-                   args.model or settings.runtime.model)
+        with monitor(settings.runtime.profile, settings.runtime.gpu_index) as check:
+            path = run(args.manifest, args.start, args.seconds, settings,
+                       args.model or settings.runtime.model, check)
         print(path)
         event = Event.SPEECH_READY
-    except (ConfigError, SpeechInputError) as exc:
+    except (ConfigError, SpeechInputError, ResourceError) as exc:
         print(exc, file=sys.stderr)
     except (RuntimeError, ValueError, OSError, ImportError):
         print("Проверьте зависимости, модель, доступ к workspace и свободную память.", file=sys.stderr)

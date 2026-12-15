@@ -9,10 +9,11 @@ import tempfile
 from dataclasses import asdict
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from app.audio import RATE
 from app.events import Event, write_event
+from app.resources import ResourceError, monitor, unchecked
 from app.settings import ConfigError, Laughter, Settings, load_settings
 from app.sound_review import write_review
 from app.speech_input import SpeechInputError, load_window
@@ -62,7 +63,7 @@ def init_model(threads: int) -> tuple[Any, list[str]]:
     return session, names
 
 
-def frames(session: Any, audio: Any) -> Any:
+def frames(session: Any, audio: Any, checkpoint: Callable[[], None] = unchecked) -> Any:
     import numpy as np
 
     # Advance by whole hops. Reuse the receptive field at each batch boundary.
@@ -72,6 +73,7 @@ def frames(session: Any, audio: Any) -> Any:
         size = min(50, count - first)
         end = (first + size - 1) * HOP + INPUT
         part = audio[first * HOP:end]
+        checkpoint()
         try:
             scores = session.run(["output_0"], {"waveform": part})[0]
         except Exception:
@@ -112,12 +114,14 @@ def candidates(
     return events
 
 
-def run(manifest: Path, settings: Settings, start: int, seconds: int, threshold: float) -> Path:
+def run(manifest: Path, settings: Settings, start: int, seconds: int, threshold: float,
+        checkpoint: Callable[[], None] = unchecked) -> Path:
     if not 1 <= seconds <= 600 or not 0 < threshold <= 1:
         raise SoundError("Длина окна 1–600 с, порог больше 0 и не выше 1.")
     windows = load_window(manifest, settings.tracks, start, seconds, include_game=True)
     if not any(len(audio) for _, audio in windows.values()):
         raise SoundError("Окно за пределами записи.")
+    checkpoint()
     session, names = init_model(settings.runtime.cpu_threads)
     events = []
     coverage = {}
@@ -125,7 +129,7 @@ def run(manifest: Path, settings: Settings, start: int, seconds: int, threshold:
         coverage[role] = {"origin_seconds": str(origin), "samples": len(audio)}
         if len(audio):
             events.extend(candidates(
-                frames(session, audio), names, role, getattr(settings.tracks, role),
+                frames(session, audio, checkpoint), names, role, getattr(settings.tracks, role),
                 origin, len(audio), threshold, settings.laughter,
             ))
     events.sort(key=lambda event: event["start"])
@@ -159,9 +163,10 @@ def main() -> int:
     try:
         settings = load_settings(args.config)
         level = settings.log_level
-        print(run(args.manifest, settings, args.start, args.seconds, args.threshold))
+        with monitor(settings.runtime.profile, settings.runtime.gpu_index) as check:
+            print(run(args.manifest, settings, args.start, args.seconds, args.threshold, check))
         event = Event.SOUNDS_READY
-    except (ConfigError, SpeechInputError, SoundError) as exc:
+    except (ConfigError, SpeechInputError, SoundError, ResourceError) as exc:
         print(exc, file=sys.stderr)
     except (ImportError, OSError, RuntimeError):
         print("Проверьте ONNX Runtime и доступ к локальным файлам.", file=sys.stderr)

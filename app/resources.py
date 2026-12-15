@@ -1,0 +1,187 @@
+"""Read-only ASUS/NVIDIA telemetry and cooperative model pacing."""
+
+import argparse
+import ctypes
+import json
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from ctypes import wintypes
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable, Iterator
+
+from app.diagnostics import MIB, memory_status
+from app.events import Event, write_event
+from app.settings import ConfigError, load_settings
+
+
+class ResourceError(RuntimeError):
+    pass
+
+
+def unchecked() -> None:
+    """No pacing for direct library calls and the standard profile."""
+
+
+def cpu_temperature() -> int:
+    """ASUS ATKACPI DSTS status query for Temp_CPU, no write access."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    raw = kernel.CreateFileW(r"\\.\ATKACPI", 0, 3, None, 3, 0, None)
+    if raw == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    handle = wintypes.HANDLE(raw)
+    try:
+        request = struct.pack("<4sIII", b"DSTS", 8, 0x00120094, 0)
+        buf = ctypes.create_string_buffer(16)
+        size = wintypes.DWORD()
+        if not kernel.DeviceIoControl(handle, 0x0022240C, request, len(request), buf,
+                                      len(buf), ctypes.byref(size), None) or size.value < 4:
+            raise OSError("ASUS temperature unavailable")
+        return struct.unpack_from("<I", buf)[0] - 65536
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@dataclass(frozen=True)
+class Sample:
+    cpu_c: int
+    gpu_c: int
+    gpu_percent: int
+    vram_free_mib: int
+    ram_free_mib: int
+    disk_free_mib: int
+
+
+def sample(index: int) -> Sample:
+    try:
+        gpu = subprocess.run(
+            ["nvidia-smi", "-i", str(index), "--query-gpu=temperature.gpu,utilization.gpu,memory.free",
+             "--format=csv,noheader,nounits"], capture_output=True, check=True, timeout=4,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        temp, usage, free = map(int, gpu.stdout.split(b","))
+        return Sample(cpu_temperature(), temp, usage, free, memory_status().available // MIB,
+                      shutil.disk_usage(Path.cwd()).free // MIB)
+    except (AttributeError, ValueError, OSError, subprocess.SubprocessError):
+        raise ResourceError("Не удалось прочитать датчики ASUS или NVIDIA.") from None
+
+
+def state(s: Sample, paused: bool = False) -> str:
+    if not (0 < s.cpu_c <= 125 and 0 < s.gpu_c <= 125 and 0 <= s.gpu_percent <= 100):
+        raise ResourceError("Некорректные показания датчиков.")
+    if s.ram_free_mib < 1024 or s.vram_free_mib < 256 or s.disk_free_mib < 2048:
+        raise ResourceError("Недостаточно свободной RAM, VRAM или места на диске.")
+    if s.cpu_c >= 80 or s.gpu_c >= 70 or (paused and (s.cpu_c > 68 or s.gpu_c > 58)):
+        return "pause"
+    if s.cpu_c >= 75 or s.gpu_c >= 65 or s.gpu_percent > 60:
+        return "slow"
+    return "ready"
+
+
+class Guard:
+    """Poll independently even during native inference. Gate each new work unit."""
+    def __init__(self, read: Callable[[], Sample]):
+        self.read = read
+        self.stop = threading.Event()
+        self.lock = threading.Condition()
+        self.mode = "ready"
+        self.error: ResourceError | None = None
+        self.updated = 0.0
+        self.last = 0.0
+        self.max_cpu = self.max_gpu = self.samples = 0
+
+    def poll(self) -> None:
+        try:
+            reading = self.read()
+            mode = state(reading, self.mode == "pause")
+            with self.lock:
+                self.samples += 1
+                self.max_cpu = max(self.max_cpu, reading.cpu_c)
+                self.max_gpu = max(self.max_gpu, reading.gpu_c)
+                old, self.mode = self.mode, mode
+                self.updated = time.monotonic()
+                self.lock.notify_all()
+            if old != mode:
+                print(f"CPU {reading.cpu_c} °C · GPU {reading.gpu_c} °C · {mode}",
+                      file=sys.stderr, flush=True)
+                if old == "pause":
+                    write_event(Event.RESOURCE_RESUME)
+                if mode != "ready":
+                    write_event(Event.RESOURCE_PAUSE if mode == "pause" else Event.RESOURCE_SLOW)
+        except Exception as exc:
+            with self.lock:
+                self.error = exc if isinstance(exc, ResourceError) else ResourceError("Сбой мониторинга.")
+                self.lock.notify_all()
+
+    def watch(self) -> None:
+        while not self.stop.wait(2):
+            self.poll()
+            if self.error:
+                return
+
+    def checkpoint(self) -> None:
+        with self.lock:
+            now = time.monotonic()
+            duration = max(0, now - self.last) if self.last else 0
+            while True:
+                if self.error:
+                    raise self.error
+                if time.monotonic() - self.updated > 8:
+                    raise ResourceError("Нет свежих показаний датчиков.")
+                delay = duration * (1.5 if self.mode == "slow" else 0.7)
+                remaining = now + delay - time.monotonic()
+                if self.mode != "pause" and remaining <= 0:
+                    self.last = time.monotonic()
+                    return
+                self.lock.wait(1 if self.mode == "pause" else min(1, remaining))
+
+
+@contextmanager
+def monitor(profile: str, index: int) -> Iterator[Callable[[], None]]:
+    if profile == "standard":
+        yield unchecked
+        return
+    guard = Guard(lambda: sample(index))
+    guard.poll()
+    thread = threading.Thread(target=guard.watch, daemon=True)
+    thread.start()
+    try:
+        guard.checkpoint()
+        yield guard.checkpoint
+        if guard.error:
+            raise guard.error
+        if time.monotonic() - guard.updated > 8:
+            raise ResourceError("Нет свежих показаний датчиков.")
+    except ResourceError:
+        write_event(Event.RESOURCE_STOP)
+        raise
+    finally:
+        guard.stop.set()
+        thread.join(timeout=5)
+        if guard.samples:
+            print(f"Замеров: {guard.samples}. Максимумы по замерам CPU {guard.max_cpu} °C, "
+                  f"GPU {guard.max_gpu} °C.", file=sys.stderr, flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Проверить датчики без запуска моделей")
+    parser.add_argument("--config", type=Path, default=Path("config.yaml"))
+    args = parser.parse_args()
+    try:
+        runtime = load_settings(args.config).runtime
+        reading = sample(runtime.gpu_index)
+        print(json.dumps(dict(asdict(reading), profile=runtime.profile, state=state(reading))))
+        return 0
+    except (ResourceError, ConfigError) as exc:
+        print(exc)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

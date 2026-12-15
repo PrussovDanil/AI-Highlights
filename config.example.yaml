@@ -8,6 +8,7 @@ tracks:
   other: 4  # Без анализа
 
 runtime:
+  profile: standard  # gentle требует датчики ASUS ATKACPI и NVIDIA
   cpu_threads: 2
   device: cuda
   gpu_index: 0

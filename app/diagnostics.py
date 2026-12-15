@@ -25,13 +25,18 @@ class MemoryStatus(ctypes.Structure):
     ]
 
 
-def ram() -> str:
+def memory_status() -> MemoryStatus:
     status = MemoryStatus()
     status.length = ctypes.sizeof(status)
     if not ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx(
         ctypes.byref(status)
     ):
         raise ctypes.WinError(ctypes.get_last_error())
+    return status
+
+
+def ram() -> str:
+    status = memory_status()
     return f"доступно {status.available // MIB} из {status.total // MIB} МиБ"
 
 
