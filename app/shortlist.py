@@ -50,6 +50,8 @@ def decisions(path: Path, manifest: str, transcript: str) -> list[dict]:
 
 
 DEFAULT_GAP = 20
+TARGET_SECONDS = 60
+MAX_SECONDS = 120
 
 
 def shortlist(rows: list[dict], lines: list[dict], start: float, end: float,
@@ -70,10 +72,18 @@ def shortlist(rows: list[dict], lines: list[dict], start: float, end: float,
                 left = min(left, max(start, row["start"] - 6, line["start"]))
             if line["start"] < row["end"] < line["end"]:
                 right = max(right, min(end, row["end"] + 6, line["end"]))
+        if not whole_window and right - left > MAX_SECONDS:
+            left = max(left, min(row["peak"] - MAX_SECONDS / 2, right - MAX_SECONDS))
+            right = left + MAX_SECONDS
         groups.append(dict(start=left, end=right, picks=[row]))
     merged = []
     for group in sorted(groups, key=lambda g: g["start"]):
-        if merged and (whole_window or group["start"] <= merged[-1]["end"] + gap):
+        if merged:
+            previous = merged[-1]
+            pause = group["start"] - previous["end"]
+            length = max(previous["end"], group["end"]) - previous["start"]
+            limit = MAX_SECONDS if pause <= 0 else TARGET_SECONDS
+        if merged and (whole_window or (pause <= gap and length <= limit)):
             merged[-1]["end"] = max(merged[-1]["end"], group["end"])
             merged[-1]["picks"].extend(group["picks"])
         else:

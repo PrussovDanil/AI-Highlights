@@ -10,6 +10,17 @@ from app.shortlist import decisions, shortlist
 
 
 class ShortlistTests(unittest.TestCase):
+    def test_short_blocks_and_hard_limit(self):
+        rows = [dict(start=a, end=b, peak=(a+b)/2, keep=True)
+                for a,b in [(0,30), (35,60), (65,90), (89,160), (159,200), (230,380)]]
+        blocks = shortlist(rows, [], 0, 400)
+        self.assertEqual([(b["start"], b["end"]) for b in blocks[:2]], [(0,60), (65,160)])
+        self.assertTrue(all(b["end"]-b["start"] <= 120 for b in blocks))
+        self.assertEqual([p for b in blocks for p in b["picks"]], rows)
+        for b in blocks:
+            for p in b["picks"]:
+                self.assertTrue(b["start"] <= p["peak"] < b["end"])
+
     def test_long_takes_preserve_source_and_marks(self):
         rows = [dict(start=t, end=t+3, peak=t+1, keep=True) for t in (2, 25, 50)]
         blocks = shortlist(rows, [], 0, 60)
