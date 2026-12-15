@@ -21,6 +21,8 @@ class Event(Enum):
     SOUNDS_FAILED = (logging.ERROR, "sounds.failed")
     HIGHLIGHTS_READY = (logging.INFO, "highlights.ready")
     HIGHLIGHTS_FAILED = (logging.ERROR, "highlights.failed")
+    DIALOGUE_READY = (logging.INFO, "dialogue.ready")
+    DIALOGUE_FAILED = (logging.ERROR, "dialogue.failed")
 
 
 class _EventHandler(RotatingFileHandler):
