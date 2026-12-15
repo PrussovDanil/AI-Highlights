@@ -53,27 +53,29 @@ def _line(segment: dict, start: float) -> str:
     <div>{escape(segment['text'])}</div></li>"""
 
 
+def _rating(number: int) -> str:
+    buttons = "".join(f'<button aria-pressed="false">{n}</button>' for n in range(1, 11))
+    return (f'<h3>Оценка фрагмента · от 1 до 10</h3>'
+            f'<div class="choices" role="group" aria-label="Оценка фрагмента {number}">{buttons}</div>'
+            '<label>Комментарий<textarea rows="2" placeholder="Необязательно"></textarea></label>')
+
+
 def _card(number: int, scene: dict, windows: dict) -> str:
     start, end, peak = scene["start"], scene["end"], scene["peak"]
     interval = f"{_clock(start)} — {_clock(end)}"
     lines = "".join(_line(s, start) for s in sorted(scene["segments"], key=lambda s: s["start"]))
     reasons = "".join(f'<span class="tag">{escape(s)}</span>' for s in scene["reasons"])
     doubts = "".join(f"<li>{escape(s)}</li>" for s in scene["doubts"])
-    buttons = "".join(
-        f'<button aria-pressed="false">{verdict}</button>'
-        for verdict in ("Оставить", "Мимо", "Не уверен")
-    )
     return f"""<article data-time="{interval}">
     <header><h2>Сцена {number:02d}</h2><span class="time">{interval}</span>
-    <strong>{scene['score']:.1f} / 100</strong></header>
+    <strong>Приоритет модели · {scene['score']:.1f} / 100</strong></header>
     <div class="columns"><section><div class="tags">{reasons}</div>
     <audio controls preload="none" aria-label="Сцена {number}"
         src="data:audio/wav;base64,{_mix(start, end, windows)}"></audio>
     <button class="seek" data-at="{max(0, peak - start - 1.5):.4f}"
         title="Слушать за полторы секунды до пика">▶ Пик {_clock(peak)}</button>
     {f'<h3>Что проверить</h3><ul>{doubts}</ul>' if doubts else ''}
-    <div class="choices" role="group" aria-label="Оценка сцены {number}">{buttons}</div>
-    <label>Комментарий<textarea rows="2" placeholder="Что оставить или сдвинуть?"></textarea></label>
+    {_rating(number)}
     </section><section><h3>Реплики</h3>
     <ol>{lines or '<li>Реплик не распознано.</li>'}</ol></section></div></article>"""
 
@@ -82,7 +84,7 @@ _HEAD = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy"
- content="default-src 'none'; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+ content="default-src 'none'; media-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>AI Highlights · Отбор сцен</title>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:1080px;padding:30px 4%;background:#0d141c;
@@ -97,11 +99,13 @@ margin:14px 0 26px;border:1px solid #324354;border-radius:18px;padding:22px;scro
 article.done{border-color:#54b59f}header{border-bottom:1px solid #324354;padding-bottom:14px;
 gap:10px 20px;margin-bottom:20px}header strong{margin-left:auto}
 .columns{display:grid;grid-template-columns:1fr 1fr;gap:32px}section{min-width:0;overflow-wrap:anywhere}
-audio{display:block;width:100%;margin:18px 0 6px}.tag,button{background:#26384a;
+audio,video{display:block;width:100%;margin:18px 0 16px}.tag,button{background:#26384a;
 padding:7px 11px;border-radius:10px;font-size:14px}.tag{color:#c6dbed}
 button{color:inherit;cursor:pointer;font-family:inherit;border:1px solid transparent}
 button:hover{border-color:#79ebce}button[aria-pressed=true],#copy{color:#092a28;background:#79ebce}
-.choices{margin:20px 0 14px}.seek{padding:2px;background:none;font-weight:600;margin-bottom:8px;
+.choices{display:grid;grid-template-columns:repeat(5,1fr);margin:10px 0 14px}
+.choices button{min-height:46px;padding:4px;font-size:17px;font-weight:600}
+.seek{padding:2px;background:none;font-weight:600;margin-bottom:8px;
 color:#79ebce}.discord .seek{color:#c4b5ff}em,ul{color:#ffd28e;font-style:normal;font-size:14px}
 ul{margin:6px 0;padding-left:18px}ol{padding:0 8px 0 0;list-style:none;max-height:380px;
 overflow-y:auto}ol li{margin:0 0 12px}ol .seek{margin:0}
@@ -112,9 +116,8 @@ border:1px solid #415267;border-radius:10px;color:inherit;padding:10px;font:15px
 progress{display:none}.time{order:3;width:100%;font-size:14px}}
 </style></head><body>
 <strong>AI HIGHLIGHTS</strong><h1>Отбор сцен</h1>
-<p>Стоит ли сохранить момент для монтажа? Границы черновые и не влияют на баллы.
-Микрофон звучит левее, Discord правее, игра тише по центру.
-Нажмите на время реплики, чтобы перейти к ней.</p>
+<p>Насколько хочется взять фрагмент в монтаж? 1 — мимо, 5 — есть потенциал, 10 — точно беру.
+Повторное нажатие снимает оценку. Нажмите на время для перехода к моменту.</p>
 <small>В странице есть фрагменты записи. В чат копируются только оценки, время и комментарии.
 Скопируйте их до закрытия страницы.</small>
 <nav><span id="count"></span><progress aria-label="Проверено"></progress>
@@ -133,7 +136,7 @@ function update(){
     const note=card.querySelector('textarea').value.trim();
     card.classList.toggle('done',Boolean(pick));
     if(pick) done++;
-    return (i+1)+'. '+card.dataset.time+' · '+(pick?pick.textContent:'Без оценки')+(note?' — '+note:'');
+    return (i+1)+'. '+card.dataset.time+' · '+(pick?pick.textContent+'/10':'Без оценки')+(note?' — '+note:'');
   });
   progress.max=cards.length||1;
   progress.value=done;
@@ -142,9 +145,9 @@ function update(){
   notice.textContent='';
 }
 cards.forEach(card=>{
-  const audio=card.querySelector('audio');
-  audio.onplay=()=>cards.forEach(c=>{if(c!==card)c.querySelector('audio').pause()});
-  card.querySelectorAll('.seek').forEach(b=>b.onclick=()=>{
+  const audio=card.querySelector('audio,video');
+  audio.onplay=()=>cards.forEach(c=>{if(c!==card)c.querySelector('audio,video').pause()});
+  card.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{
     audio.currentTime=Number(b.dataset.at);
     audio.play();
   });
@@ -161,37 +164,33 @@ document.querySelector('#copy').onclick=async()=>{
   let ok=false;
   try{await navigator.clipboard.writeText(answer.value);ok=true}
   catch{try{ok=document.execCommand('copy')}catch{}}
-  notice.textContent=ok?'Скопировано':'Нажмите Ctrl+C';
+  notice.textContent=ok?'Скопировано':'Скопируйте выделенный текст вручную';
 };
 update();
 </script></body></html>"""
 
 
-def write_shortlist(folder: Path, groups: list[dict], windows: dict) -> Path:
+def write_shortlist(folder: Path, groups: list[dict], windows: dict, *, video: bool = False) -> Path:
     """Play shared context once while keeping every approved cue accessible."""
-    path = folder / "shortlist.html"
-    head = _HEAD.split("<body>")[0]
+    path = folder / ("review.html" if video else "shortlist.html")
     with path.open("x", encoding="utf-8") as stream:
-        stream.write(head + "<body><h1>Выбрано для монтажа</h1>"
-                     "<p>По порядку записи. Нажми время, чтобы услышать момент с подводкой.</p>")
+        stream.write(_HEAD.replace("Отбор сцен", "Выбрано для монтажа"))
         for i, group in enumerate(groups, 1):
             start, end = group["start"], group["end"]
-            stream.write(f'<article><h2>{i:02} · {_clock(start)} — {_clock(end)}</h2>'
-                         f'<audio controls preload="none" src="data:audio/wav;base64,{_mix(start, end, windows)}"></audio>')
+            interval = f"{_clock(start)} — {_clock(end)}"
+            stream.write(f'<article data-time="{interval}"><h2>{i:02} · {interval}</h2>')
+            if video:
+                stream.write(f'<video playsinline controls preload="none" src="{i:02}.mp4"></video>')
+            else:
+                stream.write(f'<audio controls preload="none" src="data:audio/wav;base64,{_mix(start, end, windows)}"></audio>')
+            stream.write(_rating(i))
             for pick in sorted(group["picks"], key=lambda p: p["peak"]):
                 at = max(0, pick["peak"] - start - 3)
                 source = "Видео" if pick["source"] == "user_video_review" else "Аудио"
                 stream.write(f'<p><button data-at="{at}">{_clock(pick["peak"])} · '
                              f'{source} №{pick["rank"]}</button> {escape(pick["comment"] or "")}</p>')
             stream.write("</article>")
-        stream.write("""<script>
-        const tracks = document.querySelectorAll('audio');
-        tracks.forEach(a=>a.onplay=()=>tracks.forEach(b=>{if(a!==b)b.pause()}));
-        document.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{
-            const a=b.closest('article').querySelector('audio');
-            a.currentTime=Number(b.dataset.at);a.play();
-        });
-        </script></body></html>""")
+        stream.write(_TAIL.replace("Оценки сцен", "Оценки фрагментов"))
     return path
 
 

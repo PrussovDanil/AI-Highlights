@@ -55,6 +55,11 @@ class ShortlistTests(unittest.TestCase):
             self.assertEqual(html.count("<audio "), 1)
             self.assertEqual(html.count("<button data-at"), 2)
             self.assertIn("&lt;script&gt;", html)
+            video = write_shortlist(Path(folder), groups, {}, video=True).read_text(encoding="utf8")
+            self.assertIn('src="01.mp4"', video)
+            self.assertEqual(video.count('aria-pressed="false"'), 10)
+            self.assertIn('>10</button>', video)
+            self.assertIn('data-time="00:00:01.000 — 00:00:07.000"', video)
 
     def test_feedback_integrity(self):
         with tempfile.TemporaryDirectory() as folder:
