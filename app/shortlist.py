@@ -49,7 +49,14 @@ def decisions(path: Path, manifest: str, transcript: str) -> list[dict]:
     return result
 
 
-def shortlist(rows: list[dict], lines: list[dict], start: float, end: float) -> list[dict]:
+DEFAULT_GAP = 20
+
+
+def shortlist(rows: list[dict], lines: list[dict], start: float, end: float,
+              gap: float = DEFAULT_GAP, *, whole_window: bool = False) -> list[dict]:
+    """Keep source material between nearby picks, or the entire analysis window."""
+    if not 0 <= gap <= 600:
+        raise ValueError("Недопустимый интервал объединения.")
     groups = []
     for row in sorted(rows, key=lambda r: r["start"]):
         if row["keep"] is not True:
@@ -66,9 +73,11 @@ def shortlist(rows: list[dict], lines: list[dict], start: float, end: float) -> 
         groups.append(dict(start=left, end=right, picks=[row]))
     merged = []
     for group in sorted(groups, key=lambda g: g["start"]):
-        if merged and group["start"] <= merged[-1]["end"]:
+        if merged and (whole_window or group["start"] <= merged[-1]["end"] + gap):
             merged[-1]["end"] = max(merged[-1]["end"], group["end"])
             merged[-1]["picks"].extend(group["picks"])
         else:
             merged.append(group)
+    if whole_window and merged:
+        merged[0].update(start=start, end=end)
     return merged

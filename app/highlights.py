@@ -13,7 +13,7 @@ from pathlib import Path
 from app.audio import RATE
 from app.events import Event, write_event
 from app.moments import extra_scenes, join_wordplay
-from app.shortlist import decisions, shortlist
+from app.shortlist import DEFAULT_GAP, decisions, shortlist
 from app.scene_review import write_review, write_shortlist
 from app.scoring import ALGORITHM_VERSION, VOICES, select_scenes
 from app.settings import ConfigError, Settings, load_settings
@@ -75,7 +75,8 @@ def check_reports(speech, sounds, digest, limits):
 
 
 def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], settings: Settings,
-        scene_feedback: list[Path] | None = None):
+        scene_feedback: list[Path] | None = None, gap: float = DEFAULT_GAP,
+        whole_window: bool = False):
     video, digest = read(manifest)
     speech, speech_hash = read(transcript)
     sounds, sounds_hash = read(events)
@@ -133,7 +134,8 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
         rows = [row for path in dict.fromkeys(scene_feedback)
                 for row in decisions(path, digest, speech_hash)]
         report["decisions"] = rows
-        report["shortlist"] = shortlist(rows, segments, start, end)
+        report["shortlist_options"] = dict(gap_seconds=gap, whole_window=whole_window)
+        report["shortlist"] = shortlist(rows, segments, start, end, gap, whole_window=whole_window)
     root = Path("workspace")
     root.mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=root, prefix="highlights-"))
@@ -154,6 +156,11 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument("--feedback", type=Path, action="append", default=[])
     parser.add_argument("--scene-feedback", type=Path, action="append", default=[])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--merge-gap", type=float, default=DEFAULT_GAP,
+                      help="Сохранять паузы между выбранными сценами до указанного числа секунд")
+    mode.add_argument("--whole-window", action="store_true",
+                      help="Оставить окно анализа целиком с метками выбранных сцен")
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     args = parser.parse_args()
     level, event = "INFO", Event.HIGHLIGHTS_FAILED
@@ -161,7 +168,7 @@ def main():
         settings = load_settings(args.config)
         level = settings.log_level
         print(run(args.manifest, args.transcript, args.events, args.feedback, settings,
-                  args.scene_feedback))
+                  args.scene_feedback, args.merge_gap, args.whole_window))
         event = Event.HIGHLIGHTS_READY
     except (ConfigError, SpeechInputError, ReportError) as exc:
         print(exc, file=sys.stderr)

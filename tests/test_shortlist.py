@@ -10,6 +10,17 @@ from app.shortlist import decisions, shortlist
 
 
 class ShortlistTests(unittest.TestCase):
+    def test_long_takes_preserve_source_and_marks(self):
+        rows = [dict(start=t, end=t+3, peak=t+1, keep=True) for t in (2, 25, 50)]
+        blocks = shortlist(rows, [], 0, 60)
+        self.assertEqual([(b["start"], b["end"]) for b in blocks], [(2, 28), (50, 53)])
+        self.assertEqual(len(shortlist(rows, [], 0, 60, gap=0)), 3)
+        full, = shortlist(rows, [], 0, 60, whole_window=True)
+        self.assertEqual((full["start"], full["end"], full["picks"]), (0, 60, rows))
+        self.assertFalse(shortlist([], [], 0, 60, whole_window=True))
+        with self.assertRaises(ValueError):
+            shortlist(rows, [], 0, 60, gap=-1)
+
     def test_sound_alike_reply(self):
         scenes = [dict(start=t, end=t+10, score=50, reasons=[], doubts=[]) for t in (0, 10)]
         lines = [dict(start=8, role="discord", text="Команда?"),
