@@ -61,6 +61,31 @@ def _signals(line, previous, sounds):
     return cues
 
 
+def join_wordplay(scenes: list[dict], segments: list[dict]) -> list[dict]:
+    """Join a short question and its delayed sound-alike reply across a cut."""
+    result = []
+    for scene in sorted(scenes, key=lambda s: s["start"]):
+        if result and scene["start"] - result[-1]["end"] <= 2:
+            prev = result[-1]
+            cut = prev["end"]
+            questions = [s for s in segments if not s.get("review") and "?" in s["text"]
+                         and max(prev["start"], cut-6) <= s["start"] < cut]
+            replies = [s for s in segments if not s.get("review")
+                       and scene["start"] <= s["start"] < min(scene["end"], cut+8)]
+            if any(q["role"] != r["role"] and a != b and a[-6:] == b[-6:]
+                   for q in questions for r in replies
+                   for a in re.findall("[а-яё]{6,}", q["text"].lower())
+                   for b in re.findall("[а-яё]{6,}", r["text"].lower())):
+                lead = max((prev, scene), key=lambda s: s["score"])
+                result[-1] = dict(lead, start=prev["start"], end=scene["end"], kind="dialogue",
+                                  reasons=[f"{_time(cut)} — возможная игра слов на стыке сцен."]
+                                  + prev["reasons"] + scene["reasons"],
+                                  doubts=prev["doubts"] + scene["doubts"])
+                continue
+        result.append(scene)
+    return result
+
+
 def extra_scenes(segments, events, existing, start, end):
     """Keep speech and game evidence independent of the laughter score."""
     active = [e for e in events if e.get("feedback") != "rejected"]

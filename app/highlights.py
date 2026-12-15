@@ -12,8 +12,9 @@ from pathlib import Path
 
 from app.audio import RATE
 from app.events import Event, write_event
-from app.moments import extra_scenes
-from app.scene_review import write_review
+from app.moments import extra_scenes, join_wordplay
+from app.shortlist import decisions, shortlist
+from app.scene_review import write_review, write_shortlist
 from app.scoring import ALGORITHM_VERSION, VOICES, select_scenes
 from app.settings import ConfigError, Settings, load_settings
 from app.sounds import GAME, MODEL, VOICE
@@ -73,7 +74,8 @@ def check_reports(speech, sounds, digest, limits):
     return start, seconds
 
 
-def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], settings: Settings):
+def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], settings: Settings,
+        scene_feedback: list[Path] | None = None):
     video, digest = read(manifest)
     speech, speech_hash = read(transcript)
     sounds, sounds_hash = read(events)
@@ -115,7 +117,8 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
     for scene in scenes:
         scene["kind"] = "laughter"
     additional = extra_scenes(segments, sounds["events"], scenes, start, end)
-    scenes = sorted(scenes + additional, key=lambda s: (-s["score"], s["start"]))
+    scenes = sorted(join_wordplay(scenes + additional, segments), key=lambda s: (-s["score"], s["start"]))
+    additional = [s for s in scenes if s["kind"] in ("speech", "dialogue")]
     for scene in scenes:
         def overlaps(row):
             return row["start"] < scene["end"] and row["end"] > scene["start"]
@@ -126,11 +129,18 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
     report = dict(algorithm=ALGORITHM_VERSION, manifest_sha256=digest, transcript_sha256=speech_hash,
                   events_sha256=sounds_hash, start=start, end=end, laughter=asdict(limits),
                   feedback=dict(matched=matched, supplied=len(labels)), scenes=scenes)
+    if scene_feedback:
+        rows = [row for path in dict.fromkeys(scene_feedback)
+                for row in decisions(path, digest, speech_hash)]
+        report["decisions"] = rows
+        report["shortlist"] = shortlist(rows, segments, start, end)
     root = Path("workspace")
     root.mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=root, prefix="highlights-"))
     (folder / "scenes.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    if report.get("shortlist"):
+        print(write_shortlist(folder, report["shortlist"], windows))
     if additional:
         extra = folder / "speech"
         extra.mkdir()
@@ -143,13 +153,15 @@ def main():
     for name in ("manifest", "transcript", "events"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--feedback", type=Path, action="append", default=[])
+    parser.add_argument("--scene-feedback", type=Path, action="append", default=[])
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     args = parser.parse_args()
     level, event = "INFO", Event.HIGHLIGHTS_FAILED
     try:
         settings = load_settings(args.config)
         level = settings.log_level
-        print(run(args.manifest, args.transcript, args.events, args.feedback, settings))
+        print(run(args.manifest, args.transcript, args.events, args.feedback, settings,
+                  args.scene_feedback))
         event = Event.HIGHLIGHTS_READY
     except (ConfigError, SpeechInputError, ReportError) as exc:
         print(exc, file=sys.stderr)

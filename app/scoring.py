@@ -2,7 +2,7 @@
 
 from math import isfinite
 
-ALGORITHM_VERSION = "local-v3"
+ALGORITHM_VERSION = "local-v4"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}

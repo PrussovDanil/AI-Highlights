@@ -167,6 +167,34 @@ update();
 </script></body></html>"""
 
 
+def write_shortlist(folder: Path, groups: list[dict], windows: dict) -> Path:
+    """Play shared context once while keeping every approved cue accessible."""
+    path = folder / "shortlist.html"
+    head = _HEAD.split("<body>")[0]
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(head + "<body><h1>Выбрано для монтажа</h1>"
+                     "<p>По порядку записи. Нажми время, чтобы услышать момент с подводкой.</p>")
+        for i, group in enumerate(groups, 1):
+            start, end = group["start"], group["end"]
+            stream.write(f'<article><h2>{i:02} · {_clock(start)} — {_clock(end)}</h2>'
+                         f'<audio controls preload="none" src="data:audio/wav;base64,{_mix(start, end, windows)}"></audio>')
+            for pick in sorted(group["picks"], key=lambda p: p["peak"]):
+                at = max(0, pick["peak"] - start - 3)
+                source = "Видео" if pick["source"] == "user_video_review" else "Аудио"
+                stream.write(f'<p><button data-at="{at}">{_clock(pick["peak"])} · '
+                             f'{source} №{pick["rank"]}</button> {escape(pick["comment"] or "")}</p>')
+            stream.write("</article>")
+        stream.write("""<script>
+        const tracks = document.querySelectorAll('audio');
+        tracks.forEach(a=>a.onplay=()=>tracks.forEach(b=>{if(a!==b)b.pause()}));
+        document.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{
+            const a=b.closest('article').querySelector('audio');
+            a.currentTime=Number(b.dataset.at);a.play();
+        });
+        </script></body></html>""")
+    return path
+
+
 def write_review(folder: Path, scenes: list[dict], windows: dict, *, speech_only=False) -> Path:
     """Show ten overall picks or up to twenty additional speech candidates."""
     limit = 20 if speech_only else 10
