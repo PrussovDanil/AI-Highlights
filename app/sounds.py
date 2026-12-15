@@ -6,6 +6,7 @@ import hashlib
 import json
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import asdict
 from fractions import Fraction
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Any, Callable
 
 from app.audio import RATE
 from app.events import Event, write_event
+from app.inference import managed
 from app.resources import ResourceError, monitor, unchecked
 from app.settings import ConfigError, Laughter, Settings, load_settings
 from app.sound_review import write_review
@@ -63,7 +65,17 @@ def init_model(threads: int) -> tuple[Any, list[str]]:
     return session, names
 
 
+@contextmanager
+def _yamnet(threads: int):
+    session, names = init_model(threads)
+    yield lambda part: names if part is None else session.run(["output_0"], {"waveform": part})[0]
+
+
 def frames(session: Any, audio: Any, checkpoint: Callable[[], None] = unchecked) -> Any:
+    return _batches(lambda part: session.run(["output_0"], {"waveform": part})[0], audio, checkpoint)
+
+
+def _batches(compute: Callable, audio: Any, checkpoint: Callable[[], None] = unchecked) -> Any:
     import numpy as np
 
     # Advance by whole hops. Reuse the receptive field at each batch boundary.
@@ -75,7 +87,9 @@ def frames(session: Any, audio: Any, checkpoint: Callable[[], None] = unchecked)
         part = audio[first * HOP:end]
         checkpoint()
         try:
-            scores = session.run(["output_0"], {"waveform": part})[0]
+            scores = compute(part)
+        except ResourceError:
+            raise
         except Exception:
             raise SoundError("Ошибка вычисления YAMNet.") from None
         # ONNX padding can emit one extra patch at an exact hop boundary.
@@ -121,17 +135,17 @@ def run(manifest: Path, settings: Settings, start: int, seconds: int, threshold:
     windows = load_window(manifest, settings.tracks, start, seconds, include_game=True)
     if not any(len(audio) for _, audio in windows.values()):
         raise SoundError("Окно за пределами записи.")
-    checkpoint()
-    session, names = init_model(settings.runtime.cpu_threads)
     events = []
     coverage = {}
-    for role, (origin, audio) in windows.items():
-        coverage[role] = {"origin_seconds": str(origin), "samples": len(audio)}
-        if len(audio):
-            events.extend(candidates(
-                frames(session, audio, checkpoint), names, role, getattr(settings.tracks, role),
-                origin, len(audio), threshold, settings.laughter,
-            ))
+    with managed(checkpoint, _yamnet, settings.runtime.cpu_threads) as compute:
+        names = compute(None)
+        for role, (origin, audio) in windows.items():
+            coverage[role] = {"origin_seconds": str(origin), "samples": len(audio)}
+            if len(audio):
+                events.extend(candidates(
+                    _batches(compute, audio), names, role, getattr(settings.tracks, role),
+                    origin, len(audio), threshold, settings.laughter,
+                ))
     events.sort(key=lambda event: event["start"])
     data = {
         "model": "YAMNet", "model_sha256": MODEL, "threshold": threshold,

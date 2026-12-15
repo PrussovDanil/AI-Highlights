@@ -6,12 +6,14 @@ import json
 import math
 import tempfile
 import time
+from contextlib import contextmanager
 from collections.abc import Callable
 from http.client import HTTPException
 from pathlib import Path
 
 from app.events import Event, write_event
 from app.local_llm import SHA256, local_model
+from app.inference import managed
 from app.resources import ResourceError, monitor, unchecked
 from app.settings import load_settings, ConfigError
 
@@ -64,6 +66,12 @@ def validate(answer: dict, rows: list[dict]) -> dict:
     return dict(answer, anchor=anchor)
 
 
+@contextmanager
+def _chat(threads: int, device: str):
+    with local_model(threads, device) as model:
+        yield model.chat
+
+
 def run(scenes: Path, transcript: Path, threads: int, device: str,
         checkpoint: Callable[[], None] = unchecked) -> Path:
     source, raw = scenes.read_bytes(), transcript.read_bytes()
@@ -75,7 +83,7 @@ def run(scenes: Path, transcript: Path, threads: int, device: str,
                     for s in speech["tracks"][role]["segments"]), key=lambda s: s["start"])
     started = time.monotonic()
     results = []
-    with local_model(threads, device, checkpoint) as model:
+    with managed(checkpoint, _chat, threads, device) as chat:
         for i, block in enumerate(report["shortlist"], 1):
             rows = context(lines, block)
             result = dict(number=i, start=block["start"], end=block["end"])
@@ -84,8 +92,7 @@ def run(scenes: Path, transcript: Path, threads: int, device: str,
             else:
                 compact = [f"{r['id']} {r['phase']} {r['role']}: {r['text']}" for r in rows]
                 ids = [r["id"] for r in rows if r["phase"] == "блок"]
-                checkpoint()
-                reply = model.chat(PROMPT, {"lines": compact}, schema(ids))
+                reply = chat(PROMPT, {"lines": compact}, schema(ids))
                 result.update(status="ok", **validate(reply, rows))
             results.append(result)
             print(f"{i}/{len(report['shortlist'])}", flush=True)

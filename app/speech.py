@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from fractions import Fraction
 from importlib.metadata import version
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any, Callable
 from app.audio import RATE
 from app.events import Event, write_event
 from app.gpu_check import configure_cuda
+from app.inference import managed
 from app.resources import ResourceError, monitor, unchecked
 from app.settings import ConfigError, Settings, load_settings
 from app.speech_input import SpeechInputError, load_window
@@ -53,6 +55,12 @@ def detect(origin: Fraction, audio: Any) -> dict:
 
 def recognize(model: Any, role: str, audio: Any, plan: dict,
               checkpoint: Callable[[], None] = unchecked) -> dict:
+    return _recognize(lambda part: model.transcribe(part, **DECODING)[0],
+                      role, audio, plan, checkpoint)
+
+
+def _recognize(decode: Callable, role: str, audio: Any, plan: dict,
+               checkpoint: Callable[[], None] = unchecked) -> dict:
     origin = Fraction(plan["origin_seconds"])
     segments, gaps = [], []
     for left, right in groups(plan["vad"]):
@@ -62,7 +70,7 @@ def recognize(model: Any, role: str, audio: Any, plan: dict,
             return float(origin + Fraction(pos, RATE))
 
         checkpoint()
-        decoded, _ = model.transcribe(audio[left:right], **DECODING)
+        decoded = decode(audio[left:right])
         for seg in decoded:
             if not seg.text.strip():
                 continue
@@ -118,6 +126,32 @@ def readable(tracks: dict) -> str:
     return "\n".join(line for _, line in sorted(lines)) + "\n"
 
 
+@contextmanager
+def _vad():
+    yield detect
+
+
+@contextmanager
+def _whisper(folder: Path, runtime: Any):
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    if runtime.device == "cuda":
+        configure_cuda()
+    from faster_whisper import WhisperModel
+
+    model = WhisperModel(
+        str(folder), device=runtime.device, device_index=runtime.gpu_index,
+        compute_type=runtime.compute_type, cpu_threads=runtime.cpu_threads,
+        num_workers=1, local_files_only=True,
+    )
+
+    def decode(part: Any) -> Any:
+        if part is None:
+            return model.model.device, model.model.compute_type
+        return list(model.transcribe(part, **DECODING)[0])
+
+    yield decode
+
+
 def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
         checkpoint: Callable[[], None] = unchecked) -> Path:
     if not 1 <= seconds <= 600:
@@ -129,18 +163,13 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
     folder = Path("models") / name
     if not all((folder / file).is_file() for file in ("model.bin", "tokenizer.json", "config.json")):
         raise SpeechInputError("Нет локальной модели. Проверьте каталог models.")
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    if runtime.device == "cuda":
-        configure_cuda()
-    from faster_whisper import WhisperModel
-
     root = Path("workspace")
     root.mkdir(exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="speech-", dir=root))
     plans = {}
-    for role, window in windows.items():
-        checkpoint()
-        plans[role] = detect(*window)
+    with managed(checkpoint, _vad) as vad:
+        for role, window in windows.items():
+            plans[role] = vad(*window)
     data = {
         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "start": start, "seconds": seconds, "sample_rate": RATE, "vad_options": VAD,
@@ -149,21 +178,17 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
     write_json(out / "vad.json", data)
     with (folder / "model.bin").open("rb") as weights:
         digest = hashlib.file_digest(weights, "sha256").hexdigest()
-    checkpoint()
     before = time.perf_counter()
-    model = WhisperModel(
-        str(folder), device=runtime.device, device_index=runtime.gpu_index,
-        compute_type=runtime.compute_type, cpu_threads=runtime.cpu_threads,
-        num_workers=1, local_files_only=True,
-    )
-    loaded = time.perf_counter()
     results = {}
-    for role, (_, audio) in windows.items():
-        results[role] = recognize(model, role, audio, plans[role], checkpoint)
+    with managed(checkpoint, _whisper, folder, runtime) as decode:
+        device, compute_type = decode(None)
+        loaded = time.perf_counter()
+        for role, (_, audio) in windows.items():
+            results[role] = _recognize(decode, role, audio, plans[role])
     data.update(
         tracks=results, model=name, model_sha256=digest, decoding=DECODING,
         faster_whisper=version("faster-whisper"), ctranslate2=version("ctranslate2"),
-        device=model.model.device, compute_type=model.model.compute_type,
+        device=device, compute_type=compute_type,
         load_seconds=loaded - before, inference_seconds=time.perf_counter() - loaded,
     )
     (out / "transcript.txt").write_text(readable(results), encoding="utf-8")

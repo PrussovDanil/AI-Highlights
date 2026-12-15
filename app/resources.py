@@ -72,6 +72,10 @@ def sample(index: int) -> Sample:
         raise ResourceError("Не удалось прочитать датчики ASUS или NVIDIA.") from None
 
 
+def emergency(s: Sample) -> bool:
+    return s.cpu_c >= 85 or s.gpu_c >= 75
+
+
 def state(s: Sample, paused: bool = False) -> str:
     if not (0 < s.cpu_c <= 125 and 0 < s.gpu_c <= 125 and 0 <= s.gpu_percent <= 100):
         raise ResourceError("Некорректные показания датчиков.")
@@ -95,12 +99,15 @@ class Guard:
         self.updated = 0.0
         self.last = 0.0
         self.max_cpu = self.max_gpu = self.samples = 0
+        self.generation = 0
 
     def poll(self) -> None:
         try:
             reading = self.read()
             mode = state(reading, self.mode == "pause")
             with self.lock:
+                if emergency(reading):
+                    self.generation += 1
                 self.samples += 1
                 self.max_cpu = max(self.max_cpu, reading.cpu_c)
                 self.max_gpu = max(self.max_gpu, reading.gpu_c)
@@ -124,6 +131,9 @@ class Guard:
             self.poll()
             if self.error:
                 return
+
+    def __call__(self) -> None:
+        self.checkpoint()
 
     def checkpoint(self) -> None:
         with self.lock:
@@ -153,7 +163,7 @@ def monitor(profile: str, index: int) -> Iterator[Callable[[], None]]:
     thread.start()
     try:
         guard.checkpoint()
-        yield guard.checkpoint
+        yield guard
         if guard.error:
             raise guard.error
         if time.monotonic() - guard.updated > 8:
@@ -176,7 +186,8 @@ def main() -> int:
     try:
         runtime = load_settings(args.config).runtime
         reading = sample(runtime.gpu_index)
-        print(json.dumps(dict(asdict(reading), profile=runtime.profile, state=state(reading))))
+        print(json.dumps(dict(asdict(reading), profile=runtime.profile, state=state(reading),
+                              emergency=emergency(reading))))
         return 0
     except (ResourceError, ConfigError) as exc:
         print(exc)
