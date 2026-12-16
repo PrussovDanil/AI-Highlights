@@ -52,17 +52,24 @@ class LocalModel:
 
 @contextmanager
 def local_model(threads: int, device: str,
-                checkpoint: Callable[[], None] = unchecked) -> Iterator[LocalModel]:
-    with MODEL.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != SHA256:
-            raise ValueError("Model checksum mismatch")
+                checkpoint: Callable[[], None] = unchecked, *,
+                weights: tuple[Path, str] | None = None,
+                projector: tuple[Path, str] | None = None) -> Iterator[LocalModel]:
+    model = weights or (MODEL, SHA256)
+    for path, digest in ([model, projector] if projector else [model]):
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError("Model checksum mismatch")
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
     api = LocalModel(port, secrets.token_hex(24))
-    args = [str(SERVER.resolve()), "-m", str(MODEL.resolve()), "--host", HOST, "--port", str(port),
+    args = [str(SERVER.resolve()), "-m", str(model[0].resolve()), "--host", HOST, "--port", str(port),
             "--api-key", api.token, "-c", "4096", "-np", "1", "-t", str(threads),
             "--reasoning", "off", "--device", device, "-ngl", "0" if device == "none" else "99"]
+    if projector:
+        args.extend(["--mmproj", str(projector[0].resolve()), "--image-max-tokens", "160",
+                     "--cache-ram", "0", "--no-cache-prompt"])
     checkpoint()
     with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           stdin=subprocess.DEVNULL) as proc:

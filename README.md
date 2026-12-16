@@ -520,3 +520,20 @@ evidence. Не применяйте rerank повторно к уже перес
 первого входа. В миксе игры действует −6 дБ до сведения, веса голосов сохранены.
 Встроенные WAV-превью также используют это ослабление. Уже созданные MP4
 требуют повторного сведения из отдельных дорожек.
+
+### Эксперимент с кадрами
+
+Для локального llama-server b13304 положите в models два файла из [Qwen3-VL-4B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/tree/1cd86afb9a95c410a6038ab3b40d8b578c892266) — Qwen3VL-4B-Instruct-Q4_K_M.gguf и mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf. SHA-256 проверяются при запуске. Закройте остальные модели. Нужны FFmpeg, профиль gentle и доступные датчики.
+
+Пример для локального скрипта с настроенным Runtime и путём source типа Path. Вызывайте функцию из блока if __name__ == "__main__" для запуска дочернего процесса Windows. Время задаётся в секундах исходника.
+
+~~~python
+from app.vision import frame, times, vision_session
+
+def compare(runtime, source, start, end, transcript):
+    images = [frame(source, t) for t in times(start, end)]
+    with vision_session(runtime) as predict:
+        return predict(images, ""), predict(images, transcript)
+~~~
+
+Для третьего варианта используйте отдельную сессию с speech_first=True и images[1::3] с расшифровкой. В эксперименте перед каждым таким запросом дополнительно ждали 5 секунд. Модель получает текст и кадры без звука. Поле evidence отражает самооценку модели. Эксперимент не меняет рейтинг.
