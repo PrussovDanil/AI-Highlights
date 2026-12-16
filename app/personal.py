@@ -1,0 +1,78 @@
+"""Rank candidates from one recording using explicitly linked local reviews."""
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from statistics import mean
+
+from app.scoring import REACTIONS, VOICES
+
+VERSION = "personal-v1"
+
+
+def history(database: Path, selections: list[Path]) -> list[dict]:
+    """Only use review sets supplied for this source, never unrelated timecodes."""
+    result = []
+    seen = set()
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for path in selections:
+            raw = path.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            if digest in seen:
+                continue
+            seen.add(digest)
+            scores = dict(db.execute(
+                "SELECT position, score FROM clip_ratings WHERE selection_sha256=?", (digest,)))
+            if not scores:
+                raise ValueError("Для этой подборки нет оценок.")
+            for i, group in enumerate(json.loads(raw), 1):
+                result.append(dict(start=group["start"], end=group["end"], rating=scores.get(i)))
+    return result
+
+
+def features(clip: dict, events: list[dict], confident: float) -> tuple[int, bool]:
+    voices = [e for e in events if e["role"] in VOICES
+              and clip["start"] <= e["peak"] < clip["end"]]
+    laughing = {e["role"] for e in voices
+                if e["category"] == "laughter" and e["score"] >= confident}
+    return len(laughing), any(e["category"] in REACTIONS for e in voices)
+
+
+def rank(scenes: list[dict], events: list[dict], previous: list[dict],
+         confident: float) -> list[dict]:
+    """Shrink feature means toward the review mean with five prior examples."""
+    rated = [(features(c, events, confident), c["rating"]) for c in previous
+             if c["rating"] is not None]
+    center = mean(score for _, score in rated) if rated else 0
+    result = []
+    for scene in scenes:
+        a, b = scene["start"], scene["end"]
+        if not 0 <= a <= scene["peak"] < b or b - a > 120:
+            raise ValueError("Недопустимые границы сцены.")
+        if any(a < old["end"] and old["start"] < b for old in previous):
+            continue
+        values = features(scene, events, confident)
+        bonus = 0.0
+        for index, value in enumerate(values):
+            matches = [score - center for key, score in rated if key[index] == value]
+            bonus += 6 * sum(matches) / (5 + len(matches))
+        adjustment = round(max(-10, min(10, bonus)), 3)
+        result.append(dict(scene, laugh_tracks=values[0], reaction=values[1],
+                           adjustment=adjustment, priority=round(scene["score"] + adjustment, 3)))
+    return sorted(result, key=lambda c: (-c["priority"], c["start"]))
+
+
+def choose(ranked: list[dict], count: int = 15, quiet: int = 3) -> list[dict]:
+    """Reserve some slots for dialogue, then fill by priority without overlap."""
+    if not 0 <= quiet <= count:
+        raise ValueError("Проверьте размер подборки.")
+    picks: list[dict] = []
+    for pool, limit in (([c for c in ranked if not c["laugh_tracks"]], quiet), (ranked, count)):
+        for c in pool:
+            if len(picks) >= limit:
+                break
+            if all(c["end"] <= p["start"] or c["start"] >= p["end"] for p in picks):
+                picks.append(c)
+    return sorted(picks, key=lambda c: c["start"])
