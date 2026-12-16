@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.personal import choose, history, mixed_selection, quotas, rank
+from app.personal import choose, history, mixed_selection, preference_profile, quotas, rank
 from app.ratings import save
 
 
@@ -11,6 +11,18 @@ def scene(t: int, score: int = 50) -> dict:
 
 
 class PersonalTests(unittest.TestCase):
+    def test_transfer_does_not_exclude_same_time_on_another_recording(self):
+        prior = [dict(scene(0), rating=10), dict(scene(10), rating=1),
+                 dict(scene(20), rating=None)]
+        laugh = dict(role="discord", category="laughter", peak=2, score=.1)
+        profile = preference_profile(prior, [laugh], .1)
+        self.assertEqual(profile, (((1, False), 10), ((0, False), 1)))
+        new = rank([scene(0), scene(10), scene(20)], [dict(laugh, peak=12)],
+                   [dict(scene(20), rating=None)], .1, transferred=profile)
+        self.assertEqual([c["start"] for c in new], [10, 0])
+        self.assertGreater(new[0]["adjustment"], 0)
+        self.assertLess(new[1]["adjustment"], 0)
+
     def test_mixed_quotas_and_neutral_unseen(self):
         self.assertEqual(quotas(15), (9, 4, 2))
         self.assertEqual(quotas(20), (12, 5, 3))

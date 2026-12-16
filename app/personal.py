@@ -41,11 +41,19 @@ def features(clip: dict, events: list[dict], confident: float) -> tuple[int, boo
     return len(laughing), any(e["category"] in REACTIONS for e in voices)
 
 
+Profile = tuple[tuple[tuple[int, bool], int], ...]
+
+
+def preference_profile(previous: list[dict], events: list[dict], confident: float) -> Profile:
+    """Keep only feature/score pairs. Events and reviews must share a source clock."""
+    return tuple((features(c, events, confident), c["rating"]) for c in previous
+                 if c["rating"] is not None)
+
+
 def rank(scenes: list[dict], events: list[dict], previous: list[dict],
-         confident: float) -> list[dict]:
+         confident: float, *, transferred: Profile = ()) -> list[dict]:
     """Shrink feature means toward the review mean with five prior examples."""
-    rated = [(features(c, events, confident), c["rating"]) for c in previous
-             if c["rating"] is not None]
+    rated = transferred + preference_profile(previous, events, confident)
     center = mean(score for _, score in rated) if rated else 0
     result = []
     for scene in scenes:
