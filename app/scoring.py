@@ -4,7 +4,7 @@ from math import isfinite
 
 from app.laugh_context import MAX_SCENE, linked_waves, priority_key, trace
 
-ALGORITHM_VERSION = "local-v5"
+ALGORITHM_VERSION = "local-v6"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
@@ -89,6 +89,9 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
         begin = min(begin, context_link["setup"])
     elif strength >= 2:
         begin = min(begin, max(left, first-15))
+    if context_link["link"] == "pivot":
+        # Keep the preceding attempt, even if the speaker changes their explanation.
+        begin = min(begin, max(left, first-24))
     if context_link["follow_end"] is not None:
         finish = max(finish, context_link["follow_end"])
     # Avoid entering partway through a sentence when the visual lead-in was extended.
@@ -111,10 +114,18 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
     else:
         doubts.append(f"{at} — проверьте, действительно ли это смех.")
     link = context_link["link"]
-    if link in ("echo", "exchange", "callback"):
-        score += 6
+    if link in ("echo", "exchange", "callback", "pivot"):
+        # Timing alone does not make a routine exchange a punchline.
+        score += {"echo": 5, "exchange": 2, "callback": 6, "pivot": 6}[link]
+        if context_link["self_answer"]:
+            score += 4
+            reasons.append(f"{_time(context_link['response'])} — говорящий ответил на свой вопрос.")
+        if (link != "callback" and context_link["speaker"] != peak["role"]
+                and 0 <= peak["peak"] - context_link["response"] <= 5):
+            score += 4
+            reasons.append(f"{at} — смех на другой дорожке сразу после ответа.")
         why = {"echo": "повтор темы", "exchange": "вопрос и ответ",
-               "callback": "возврат к теме после смеха"}[link]
+               "callback": "возврат к теме после смеха", "pivot": "смена оценки ситуации"}[link]
         reasons.append(f"{_time(context_link['setup'])} → {_time(context_link['response'])}"
                        f" — возможная завязка, {why}.")
     elif link == "nearby":
@@ -128,7 +139,7 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
         score += 10
         reasons.append(f"{_time(trusted[-1]['peak'])} — повторный смех.")
     if shared:
-        score += 18
+        score += 18 if len({event["role"] for event in trusted}) > 1 else 6
         reasons.append(f"{at} — реакция на микрофоне и в Discord в одной сцене.")
     if lead:
         score += 12

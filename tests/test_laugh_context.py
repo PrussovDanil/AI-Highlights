@@ -63,3 +63,40 @@ class LaughContextTests(unittest.TestCase):
         self.assertTrue(all(0 <= s["start"] <= s["peak"] < s["end"] <= 260
                             and s["end"]-s["start"] <= 120 for s in many))
         self.assertTrue(all(a["end"] <= b["start"] for a, b in zip(many, many[1:])))
+
+    def test_stale_question_after_topic_change(self):
+        rows = [say(1, "Ты едешь?"), say(3, "Завтра.", "microphone"), say(11, "Смотри сюда.")]
+        scene, = select_scenes(rows, [laugh(14)], 0, 25)
+        self.assertEqual(scene["laugh_context"][0]["link"], "nearby")
+
+    def test_filler_and_same_voice_repetition(self):
+        for rows in ([say(2, "Ладно, закончим."), say(6, "Ну ладно, пока.")],
+                     [say(2, "Нажимаю кнопку"), say(6, "Кнопку нажимаю.")]):
+            scene, = select_scenes(rows, [laugh(8)], 0, 25)
+            self.assertEqual(scene["laugh_context"][0]["link"], "nearby")
+
+    def test_quick_self_answer_and_listener(self):
+        rows = [say(5, "Что будем готовить?"), say(7, "Готовить не будем.")]
+        listener, = select_scenes(rows, [laugh(9)], 0, 15)
+        speaker, = select_scenes(rows, [laugh(9, role="discord")], 0, 15)
+        self.assertTrue(listener["laugh_context"][0]["self_answer"])
+        self.assertGreater(listener["score"], speaker["score"])
+
+    def test_pivot_preserves_attempt(self):
+        rows = [say(22, "Опять упал."), say(24, "Зато красиво!")]
+        scene, = select_scenes(rows, [laugh(26)], 0, 45)
+        self.assertEqual(scene["laugh_context"][0]["link"], "pivot")
+        self.assertLessEqual(scene["start"], 2)
+
+    def test_weak_second_voice_gets_smaller_bonus(self):
+        strong, = select_scenes([], [laugh(7), laugh(8, role="discord")], 0, 15)
+        weak, = select_scenes([], [laugh(7), laugh(8, role="discord", tier="candidate", score=.06)], 0, 15)
+        self.assertLess(weak["score"], strong["score"])
+
+    def test_earlier_reaction_context_respects_left_limit(self):
+        from app.scene_meaning import extend_context
+        scene = dict(start=35, end=49, peak=40, laugh_context=[dict(first=40, link="nearby")])
+        lines = [say(16, "Начинаем трансляцию!")]
+        self.assertEqual(extend_context(scene, lines, [laugh(19)], 12, 60)["start"], 15.5)
+        self.assertEqual(extend_context(scene, lines, [laugh(19)], 20, 60)["start"], 35)
+        self.assertEqual(extend_context(scene, lines, [laugh(19, feedback="rejected")], 12, 60)["start"], 35)

@@ -125,13 +125,27 @@ def extend_context(scene: dict, speech: list[dict], events: list[dict],
     a, b = scene["start"], scene["end"]
     if not 0 <= left <= a < b <= right or b-a > 120:
         raise ValueError("Недопустимые границы контекста.")
+    # Only extend an already selected scene, so earlier reactions keep their own scores.
+    context = scene.get("laugh_context", [])
+    if context and context[0]["link"] in ("nearby", "unknown"):
+        first = context[0]["first"]
+        prior = [e["peak"] for e in events if e["role"] in VOICES and e["category"] == "laughter"
+                 and e.get("feedback") not in ("rejected", "uncertain")
+                 and (e.get("tier") == "confident" or e.get("feedback") == "confirmed")
+                 and max(left, first-25) <= e["peak"] < first-4]
+        if prior:
+            anchor = max(prior)
+            lead = [s["start"] for s in speech if s["role"] in VOICES and not s.get("review")
+                    and anchor-5 <= s["start"] < anchor and s["end"] >= anchor-4]
+            if lead:
+                a = min(a, max(left, b-120, min(lead)-.5))
     lines = [s for s in speech if not s.get("review") and "субтитр" not in s["text"].lower()
              and max(left, a-15) <= s["start"] < min(right, b+15)]
     inside = [s for s in lines if a <= s["start"] < b]
     terms = set().union(*(_words(s["text"]) for s in inside))
     echo = [s for s in lines if not a <= s["start"] < b and terms & _words(s["text"])]
     if not echo and "recurring_topic" not in scene.get("evidence", {}):
-        return dict(scene)
+        return dict(scene, start=a)
     start = max(left, min([a] + [s["start"]-2 for s in echo]))
     end = min(right, max([b] + [s["end"]+2 for s in echo]))
     if "recurring_topic" in scene.get("evidence", {}):

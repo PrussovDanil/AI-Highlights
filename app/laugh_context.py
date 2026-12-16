@@ -9,7 +9,8 @@ MAX_SCENE = 120
 FILLER = re.compile(r"(?:а+|о+|э+|(?:ха)+|(?:ах)+|да|ну|угу|ага|м+|бля(?:дь)?)", re.I)
 CONTINUATION = re.compile(r"^(?:я[- ]то|я (?:думал|надеялся|хотел)|а (?:не|он|ты)|"
                           r"потому что|в смысле|просто|зато|то есть|короче|вот почему)\b", re.I)
-COMMON = {"просто", "сейчас", "только", "теперь", "вообще", "давай", "блядь", "блять",
+PIVOT = re.compile(r"^(?:ну ладно[, ]+я|зато|хотя бы|ну зато|я[- ]то думал|в итоге|ничего не)\b", re.I)
+COMMON = {"ладно", "короче", "хорошо", "знаешь", "просто", "сейчас", "только", "теперь", "вообще", "давай", "блядь", "блять",
           "тогда", "потом", "этого", "очень", "когда", "нахуй", "может", "здесь"}
 
 
@@ -46,12 +47,23 @@ def trace(lines: list[dict], first: float, last: float, left: float, right: floa
         delay = max(0, first-answer["end"])
         if delay > 15:
             continue
+        # A delayed laugh is plausible during silence, less so after a new exchange.
+        if delay > 4 and any(s["start"] >= answer["end"] for s in before[i+1:]):
+            continue
+        if i and delay <= 3 and PIVOT.search(answer["text"].strip()) and answer["start"]-before[i-1]["end"] <= 4:
+            choices.append((7-delay, before[i-1], answer, "pivot"))
         for setup in before[max(0, i-6):i]:
             gap = answer["start"]-setup["end"]
             echo = _echo(setup, answer)
-            question = "?" in setup["text"] and setup["role"] != answer["role"] and -1 <= gap <= 7
+            question = ("?" in setup["text"] and "?" not in answer["text"]
+                        and setup["role"] != answer["role"] and -1 <= gap <= 7)
             if not (echo or question):
                 continue
+            if echo and not question and setup["role"] == answer["role"]:
+                # Repetition by one speaker needs a change of meaning or a self-answer.
+                if "?" not in setup["text"] and not re.search(
+                        r"\b(?:не|нет|зато|только|наоборот|ничего|так сказать)\b", answer["text"], re.I):
+                    continue
             weight = 5*echo + 4*question + (setup["role"] != answer["role"]) - delay*.45
             choices.append((weight, setup, answer, "echo" if echo else "exchange"))
     if choices:
@@ -79,7 +91,11 @@ def trace(lines: list[dict], first: float, last: float, left: float, right: floa
         relates = CONTINUATION.search(row["text"].strip()) or terms & _words(row)
         if row["start"] <= last+5 or relates:
             follow.append(row)
-    return dict(link=link, setup=setup["start"] if setup else None,
+    self_answer = bool(setup and setup is not answer and setup["role"] == answer["role"]
+                       and "?" in setup["text"] and "?" not in answer["text"]
+                       and answer["start"]-setup["end"] <= 3 and link == "echo")
+    return dict(link=link, self_answer=self_answer, speaker=answer["role"] if answer else None,
+                setup=setup["start"] if setup else None,
                 response=answer["start"] if answer else None,
                 follow_end=max((r["end"] for r in follow), default=None))
 
