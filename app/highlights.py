@@ -10,6 +10,7 @@ from dataclasses import asdict
 from fractions import Fraction
 from pathlib import Path
 
+from app.laugh_context import priority_key
 from app.audio import RATE
 from app.events import Event, write_event
 from app.moments import extra_scenes, join_wordplay
@@ -118,7 +119,7 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
     for scene in scenes:
         scene["kind"] = "laughter"
     additional = extra_scenes(segments, sounds["events"], scenes, start, end)
-    scenes = sorted(join_wordplay(scenes + additional, segments), key=lambda s: (-s["score"], s["start"]))
+    scenes = sorted(join_wordplay(scenes + additional, segments), key=priority_key)
     additional = [s for s in scenes if s["kind"] in ("speech", "dialogue")]
     for scene in scenes:
         def overlaps(row):

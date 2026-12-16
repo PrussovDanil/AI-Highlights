@@ -6,6 +6,7 @@ import wave
 from html import escape
 from pathlib import Path
 
+from app.laugh_context import priority_key
 from app.audio import RATE
 
 _ROLES = {"microphone": "Микрофон", "discord": "Discord", "game": "Игра"}
@@ -79,6 +80,20 @@ def _rating(number: int) -> str:
             '<label>Комментарий<textarea rows="2" placeholder="Необязательно"></textarea></label>')
 
 
+def _context_buttons(scene: dict) -> str:
+    buttons = []
+    for link in scene.get("laugh_context", []):
+        if link["link"] == "unknown":
+            continue
+        label = "Ближайшая реплика" if link["link"] == "nearby" else "Возможная завязка"
+        for t, title in [(link["setup"], label), (link["response"], "Ответ")]:
+            if t is None or (title == "Ответ" and t == link["setup"]):
+                continue
+            offset = max(0, t - scene["start"] - .4)
+            buttons.append(f'<button class="seek" data-at="{offset:.4f}">▶ {title} {_clock(t)}</button>')
+    return "".join(buttons)
+
+
 def _card(number: int, scene: dict, windows: dict) -> str:
     start, end, peak = scene["start"], scene["end"], scene["peak"]
     interval = f"{_clock(start)} — {_clock(end)}"
@@ -91,6 +106,7 @@ def _card(number: int, scene: dict, windows: dict) -> str:
     <div class="columns"><section><div class="tags">{reasons}</div>
     <audio controls preload="none" aria-label="Сцена {number}"
         src="data:audio/wav;base64,{_mix(start, end, windows)}"></audio>
+    {_context_buttons(scene)}
     <button class="seek" data-at="{max(0, peak - start - 1.5):.4f}"
         title="Слушать за полторы секунды до пика">▶ Пик {_clock(peak)}</button>
     {f'<h3>Что проверить</h3><ul>{doubts}</ul>' if doubts else ''}
@@ -216,7 +232,7 @@ def write_shortlist(folder: Path, groups: list[dict], windows: dict, *, video: b
 def write_review(folder: Path, scenes: list[dict], windows: dict, *, speech_only=False) -> Path:
     """Show ten overall picks or up to twenty additional speech candidates."""
     limit = 20 if speech_only else 10
-    selected = sorted(scenes, key=lambda scene: -scene["score"])[:limit]
+    selected = sorted(scenes, key=priority_key)[:limit]
     path = folder / "review.html"
     with path.open("x", encoding="utf-8") as stream:
         heading = "Моменты по репликам" if speech_only else "Отбор сцен"

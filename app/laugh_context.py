@@ -1,0 +1,97 @@
+"""Trace plausible links to a laugh without treating timing as proof of a joke."""
+import re
+
+from app.humor_context import CREDIT
+
+LOOKBACK = 30
+TAIL = 10
+MAX_SCENE = 120
+FILLER = re.compile(r"(?:а+|о+|э+|(?:ха)+|(?:ах)+|да|ну|угу|ага|м+|бля(?:дь)?)", re.I)
+CONTINUATION = re.compile(r"^(?:я[- ]то|я (?:думал|надеялся|хотел)|а (?:не|он|ты)|"
+                          r"потому что|в смысле|просто|зато|то есть|короче|вот почему)\b", re.I)
+COMMON = {"просто", "сейчас", "только", "теперь", "вообще", "давай", "блядь", "блять",
+          "тогда", "потом", "этого", "очень", "когда", "нахуй", "может", "здесь"}
+
+
+def _words(line: dict) -> set[str]:
+    return {w[:5] for w in re.findall("[а-я]{5,}", line["text"].lower().replace("ё", "е"))
+            if w not in COMMON}
+
+
+def _useful(row: dict) -> bool:
+    text = row["text"].strip()
+    return (not row.get("review") and not CREDIT.fullmatch(text)
+            and any(not FILLER.fullmatch(w) for w in re.findall(r"\w+", text)))
+
+
+def linked_waves(lines: list[dict], first: float, last: float, next_end: float) -> bool:
+    """Join nearby waves only when a later remark refers back to the setup."""
+    prior = [s for s in lines if first-10 <= s["start"] < last and _useful(s)]
+    return any(last <= s["start"] < next_end+6 and _useful(s) and _echo(p, s)
+               for s in lines for p in prior)
+
+
+def _echo(left: dict, right: dict) -> bool:
+    return (left["text"].casefold() != right["text"].casefold()
+            and bool(_words(left) & _words(right)))
+
+
+def trace(lines: list[dict], first: float, last: float, left: float, right: float) -> dict:
+    """Find a question/answer, repeated subject, or a recent line to verify."""
+    clean = [s for s in lines if max(left, first-LOOKBACK) <= s["start"] < last+TAIL
+             and s["end"] <= right and _useful(s)]
+    before = [s for s in clean if s["start"] < first]
+    choices = []
+    for i, answer in enumerate(before):
+        delay = max(0, first-answer["end"])
+        if delay > 15:
+            continue
+        for setup in before[max(0, i-6):i]:
+            gap = answer["start"]-setup["end"]
+            echo = _echo(setup, answer)
+            question = "?" in setup["text"] and setup["role"] != answer["role"] and -1 <= gap <= 7
+            if not (echo or question):
+                continue
+            weight = 5*echo + 4*question + (setup["role"] != answer["role"]) - delay*.45
+            choices.append((weight, setup, answer, "echo" if echo else "exchange"))
+    if choices:
+        _, setup, answer, link = max(choices, key=lambda x: x[0])
+    elif before and first-before[-1]["end"] <= 15:
+        setup = answer = before[-1]
+        link = "nearby"
+    else:
+        setup = answer = None
+        link = "unknown"
+
+    # A delayed explanation can itself identify the earlier setup.
+    for row in clean:
+        if not last <= row["start"] <= last+6:
+            continue
+        match = next((s for s in reversed(before) if _echo(s, row)), None)
+        if match and (link in ("unknown", "nearby") or match["start"] < setup["start"]):
+            setup, answer, link = match, row, "callback"
+            break
+    follow = []
+    terms = (_words(setup) | _words(answer)) if setup else set()
+    for row in clean:
+        if row["start"] < last:
+            continue
+        relates = CONTINUATION.search(row["text"].strip()) or terms & _words(row)
+        if row["start"] <= last+5 or relates:
+            follow.append(row)
+    return dict(link=link, setup=setup["start"] if setup else None,
+                response=answer["start"] if answer else None,
+                follow_end=max((r["end"] for r in follow), default=None))
+
+
+def trusted(event: dict, confident: float) -> bool:
+    """Respect manual verdicts even when the detector disagrees."""
+    verdict = event.get("feedback")
+    return verdict == "confirmed" or (
+        verdict not in ("rejected", "uncertain") and event["score"] >= confident)
+
+
+def priority_key(scene: dict, value: float | None = None) -> tuple:
+    """Keep trusted laughs ahead of unverified reactions and dialogue-only scenes."""
+    return (not scene.get("trusted_laugh", False),
+            -(scene["score"] if value is None else value), scene["start"])

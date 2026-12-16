@@ -1,0 +1,65 @@
+import unittest
+
+from app.laugh_context import priority_key
+from app.personal import features, rank
+from app.scene_review import _context_buttons
+from app.scoring import select_scenes
+
+
+def laugh(t, **kw):
+    return dict(dict(start=t-.5, end=t+.5, peak=t, role="microphone",
+                     score=.2, tier="confident", category="laughter"), **kw)
+
+
+def say(t, text, role="discord"):
+    return dict(start=t, end=t+1, text=text, role=role)
+
+
+class LaughContextTests(unittest.TestCase):
+    def test_delayed_exchange(self):
+        rows = [say(5, "Ты справишься?"), say(11, "Абсолютно!", "microphone")]
+        scene, = select_scenes(rows, [laugh(24)], 0, 50)
+        link, = scene["laugh_context"]
+        self.assertEqual((link["link"], link["setup"], link["response"]), ("exchange", 5, 11))
+        self.assertLessEqual(scene["start"], 5)
+        self.assertIn("Возможная завязка", _context_buttons(scene))
+        self.assertIn("Ответ", _context_buttons(scene))
+
+    def test_late_explanation_and_two_waves(self):
+        lines = [say(8, "Как ты промахнулся?"), say(14, "Ладно."),
+                 say(22, "Я думал, ты тоже промахнёшься.", "microphone")]
+        first, second = sorted(select_scenes(lines, [laugh(10), laugh(18), laugh(55)], 0, 65),
+                               key=lambda s: s["start"])
+        self.assertEqual(first["laugh_context"][0]["link"], "callback")
+        self.assertLessEqual(first["start"], 8)
+        self.assertGreaterEqual(first["end"], 23)
+        self.assertLessEqual(first["end"], second["start"])
+        self.assertTrue(any("повторный" in s for s in first["reasons"]))
+
+    def test_visual_fallback_and_bad_transcript(self):
+        rows = [say(19, "Субтитры сделал Someone"), dict(say(18, "Причина?"), review=["timing"])]
+        scene, = select_scenes(rows, [laugh(20)], 0, 40)
+        self.assertEqual(scene["laugh_context"][0]["link"], "unknown")
+        self.assertLessEqual(scene["start"], 5)
+        self.assertEqual(_context_buttons(scene), "")
+
+    def test_confirmed_laugh_ahead_of_high_scoring_dialogue(self):
+        event = laugh(20, score=.07, tier="candidate", feedback="confirmed")
+        scene, = select_scenes([], [event], 0, 40)
+        other = dict(start=45, end=55, peak=50, score=100)
+        self.assertIs(sorted([other, scene], key=priority_key)[0], scene)
+        self.assertEqual(rank([other, scene], [event], [], .1)[0]["peak"], 20)
+        self.assertEqual(features(scene, [event], .1)[0], 1)
+        for status in ("rejected", "uncertain"):
+            self.assertEqual(features(scene, [laugh(20, feedback=status)], .1)[0], 0)
+
+    def test_unrelated_waves_and_continuous_laughter(self):
+        rows = select_scenes([say(2, "Поехали!"), say(12, "Сколько времени?")],
+                             [laugh(8), laugh(16)], 0, 20)
+        self.assertEqual(len(rows), 2)
+        many = sorted(select_scenes([], [laugh(i) for i in range(1, 260, 2)], 0, 260),
+                      key=lambda s: s["start"])
+        self.assertGreater(len(many), 1)
+        self.assertTrue(all(0 <= s["start"] <= s["peak"] < s["end"] <= 260
+                            and s["end"]-s["start"] <= 120 for s in many))
+        self.assertTrue(all(a["end"] <= b["start"] for a, b in zip(many, many[1:])))

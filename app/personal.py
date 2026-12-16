@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from statistics import mean
 
+from app.laugh_context import priority_key, trusted
 from app.scoring import REACTIONS, VOICES
 
 VERSION = "personal-v1"
@@ -34,10 +35,10 @@ def history(database: Path, selections: list[Path]) -> list[dict]:
 
 
 def features(clip: dict, events: list[dict], confident: float) -> tuple[int, bool]:
-    voices = [e for e in events if e["role"] in VOICES
+    voices = [e for e in events if e["role"] in VOICES and e.get("feedback") != "rejected"
               and clip["start"] <= e["peak"] < clip["end"]]
     laughing = {e["role"] for e in voices
-                if e["category"] == "laughter" and e["score"] >= confident}
+                if e["category"] == "laughter" and trusted(e, confident)}
     return len(laughing), any(e["category"] in REACTIONS for e in voices)
 
 
@@ -70,7 +71,7 @@ def rank(scenes: list[dict], events: list[dict], previous: list[dict],
         adjustment = round(max(-10, min(10, bonus)), 3)
         result.append(dict(scene, laugh_tracks=values[0], reaction=values[1],
                            adjustment=adjustment, priority=round(scene["score"] + adjustment, 3)))
-    return sorted(result, key=lambda c: (-c["priority"], c["start"]))
+    return sorted(result, key=lambda c: priority_key(c, c["priority"]))
 
 
 def choose(ranked: list[dict], count: int = 15, quiet: int = 3) -> list[dict]:
@@ -129,7 +130,7 @@ def mixed_selection(ranked: list[dict], *, rough: list[tuple[float, float]],
                 picks.append(dict(c, bucket=bucket))
                 size -= 1
 
-    ordered = sorted(pool, key=lambda c: (-(c["priority"] + c["edit_bonus"]), c["start"]))
+    ordered = sorted(pool, key=lambda c: priority_key(c, c["priority"] + c["edit_bonus"]))
     take(ordered, preferred, "preferred")
     quiet = [c for c in pool if not c["laugh_tracks"] and not c["edit_bonus"]]
     take(sorted(quiet, key=lambda c: (c.get("kind") != "speech", -c["score"], c["start"])),

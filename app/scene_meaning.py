@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 
+from app.laugh_context import priority_key, trusted
 from app.dialogue import _chat
 from app.inference import managed
 from app.personal import mixed_selection
@@ -76,8 +77,8 @@ def rerank(scenes: list[dict], analyses: list[dict], speech: list[dict],
                  and "субтитр" not in s["text"].lower()
                  and "продолжение следует" not in s["text"].lower()]
         laughs = [e for e in events if e["role"] in VOICES and e["category"] == "laughter"
-                  and a <= e["peak"] < b]
-        strong = [e for e in laughs if e["score"] >= confident]
+                  and e.get("feedback") != "rejected" and a <= e["peak"] < b]
+        strong = [e for e in laughs if trusted(e, confident)]
         words = [_words(s["text"]) for s in lines]
         callbacks = {word for i, s in enumerate(lines) for j, t in enumerate(lines[:i])
                      if s["role"] != t["role"] and 0 < s["start"] - t["start"] <= 15
@@ -115,7 +116,7 @@ def rerank(scenes: list[dict], analyses: list[dict], speech: list[dict],
         result.append(dict(scene, meaning=answer, evidence=evidence,
                            original_priority=scene["priority"], original_score=scene["score"],
                            score=base, priority=priority))
-    return sorted(result, key=lambda c: (-c["priority"], c["start"]))
+    return sorted(result, key=lambda c: priority_key(c, c["priority"]))
 
 
 def extend_context(scene: dict, speech: list[dict], events: list[dict],
@@ -138,7 +139,7 @@ def extend_context(scene: dict, speech: list[dict], events: list[dict],
             if line["end"] > b and line["start"] <= end+4:
                 end = min(right, max(end, line["end"]+2), b+22)
     for e in sorted(events, key=lambda e: e["peak"]):
-        if e["role"] in VOICES and e["category"] == "laughter" and end <= e["peak"] <= end+4:
+        if e["role"] in VOICES and e["category"] == "laughter" and e.get("feedback") != "rejected" and end <= e["peak"] <= end+4:
             end = min(right, e["end"]+1, b+22)
     return dict(scene, start=max(start, b-120), end=min(end, max(start, b-120)+120))
 

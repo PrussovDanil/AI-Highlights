@@ -2,7 +2,9 @@
 
 from math import isfinite
 
-ALGORITHM_VERSION = "local-v4"
+from app.laugh_context import MAX_SCENE, linked_waves, priority_key, trace
+
+ALGORITHM_VERSION = "local-v5"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
@@ -31,7 +33,8 @@ def _groups(laughs: list[dict]) -> list[list[dict]]:
     groups = []
     last_end = float("-inf")
     for laugh in laughs:
-        if laugh["start"] > last_end + 4:
+        if (laugh["start"] > last_end + 4 or
+                (groups and laugh["end"] - groups[-1][0]["start"] > 80)):
             groups.append([])
         groups[-1].append(laugh)
         last_end = max(last_end, laugh["end"])
@@ -40,7 +43,8 @@ def _groups(laughs: list[dict]) -> list[list[dict]]:
 
 def _divider(left: float, right: float, speech: list[dict]) -> float:
     """Split independent reactions at a pause, preferring room for the next setup."""
-    preferred = min(left + 2, (left + right) / 2)
+    tail = 10 if right - left >= 16 else 2
+    preferred = min(left + tail, (left + right) / 2)
     pauses = []
     cursor = left
     for line in _near(speech, left, right):
@@ -80,10 +84,23 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
     for row in lines:
         if row["start"] < min(last + 6, finish + 0.5) and row["end"] > last:
             finish = max(finish, row["end"])
+    context_link = trace(lines, first, last, left, right)
+    if context_link["setup"] is not None:
+        begin = min(begin, context_link["setup"])
+    elif strength >= 2:
+        begin = min(begin, max(left, first-15))
+    if context_link["follow_end"] is not None:
+        finish = max(finish, context_link["follow_end"])
+    # Avoid entering partway through a sentence when the visual lead-in was extended.
+    for row in reversed(lines):
+        if row["start"] < begin < row["end"] and row["start"] >= first-30:
+            begin = row["start"]
     # Keep padding in silence when another sentence is just outside the scene.
     before = max((r["end"] for r in lines if r["end"] <= begin), default=left)
     after = min((r["start"] for r in lines if r["start"] >= finish), default=right)
     begin, finish = max(left, before, begin - 0.4), min(right, after, finish + 0.5)
+    begin = max(begin, peak["peak"]-MAX_SCENE+1)
+    finish = min(finish, begin+MAX_SCENE)
     included = _near(lines, begin, finish)
     reasons, doubts = [], []
     score = {1: 20, 2: 36, 3: 50}[strength]
@@ -93,6 +110,23 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
         reasons.append(f"{at} — модель обнаружила вероятный смех.")
     else:
         doubts.append(f"{at} — проверьте, действительно ли это смех.")
+    link = context_link["link"]
+    if link in ("echo", "exchange", "callback"):
+        score += 6
+        why = {"echo": "повтор темы", "exchange": "вопрос и ответ",
+               "callback": "возврат к теме после смеха"}[link]
+        reasons.append(f"{_time(context_link['setup'])} → {_time(context_link['response'])}"
+                       f" — возможная завязка, {why}.")
+    elif link == "nearby":
+        doubts.append(f"{_time(context_link['setup'])} — ближайшая реплика, связь со смехом неясна.")
+    else:
+        doubts.append(f"{_time(begin)} — причина по речи неясна, проверьте действие в игре.")
+    if context_link["follow_end"] is not None:
+        reasons.append(f"{_time(context_link['follow_end'])} — сохранено продолжение после смеха.")
+    trusted = [e for e in group if _strength(e) >= 2]
+    if len(trusted) > 1 and trusted[-1]["peak"]-trusted[0]["peak"] >= 2:
+        score += 10
+        reasons.append(f"{_time(trusted[-1]['peak'])} — повторный смех.")
     if shared:
         score += 18
         reasons.append(f"{at} — реакция на микрофоне и в Discord в одной сцене.")
@@ -116,7 +150,9 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
     for boundary, label in ((begin, "начала"), (finish, "конца")):
         if boundary in (left, right) or any(r["start"] < boundary < r["end"] for r in included):
             doubts.append(f"{_time(boundary)} — проверьте границу {label} сцены.")
-    return dict(start=begin, end=finish, peak=peak["peak"], score=score,
+    context_link.update(first=max(first, begin), last=min(last, finish))
+    return dict(start=begin, end=finish, peak=peak["peak"], score=min(100, score),
+                trusted_laugh=strength >= 2, laugh_context=[context_link],
                 reasons=reasons, doubts=doubts)
 
 
@@ -138,6 +174,19 @@ def select_scenes(segments: list[dict], events: list[dict], start: float, end: f
             game.append(e)
     reactions = [e for e in voices if e["category"] in REACTIONS]
     groups = _groups([e for e in voices if e["category"] == "laughter"])
+    connected = []
+    for wave in groups:
+        if connected:
+            prior = connected[-1]
+            first = prior[0]["start"]
+            last = max(e["end"] for e in prior)
+            until = max(e["end"] for e in wave)
+            if (wave[0]["start"] - last <= 9 and until-first <= 80
+                    and linked_waves(_near(speech, first-10, until+6), first, last, until)):
+                prior.extend(wave)
+                continue
+        connected.append(wave)
+    groups = connected
     scenes = []
     left = start
     for i, group in enumerate(groups):
@@ -148,4 +197,4 @@ def select_scenes(segments: list[dict], events: list[dict], start: float, end: f
         if scene:
             scenes.append(scene)
         left = right
-    return sorted(scenes, key=lambda scene: (-scene["score"], scene["start"]))
+    return sorted(scenes, key=priority_key)

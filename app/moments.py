@@ -2,6 +2,7 @@
 
 import re
 
+from app.laugh_context import priority_key
 from app.scoring import VOICES, _near, _time
 
 
@@ -65,7 +66,8 @@ def join_wordplay(scenes: list[dict], segments: list[dict]) -> list[dict]:
     """Join a short question and its delayed sound-alike reply across a cut."""
     result = []
     for scene in sorted(scenes, key=lambda s: s["start"]):
-        if result and scene["start"] - result[-1]["end"] <= 2:
+        if (result and scene["start"] - result[-1]["end"] <= 2
+                and scene["end"] - result[-1]["start"] <= 120):
             prev = result[-1]
             cut = prev["end"]
             questions = [s for s in segments if not s.get("review") and "?" in s["text"]
@@ -76,8 +78,9 @@ def join_wordplay(scenes: list[dict], segments: list[dict]) -> list[dict]:
                    for q in questions for r in replies
                    for a in re.findall("[а-яё]{6,}", q["text"].lower())
                    for b in re.findall("[а-яё]{6,}", r["text"].lower())):
-                lead = max((prev, scene), key=lambda s: s["score"])
+                lead = min((prev, scene), key=priority_key)
                 result[-1] = dict(lead, start=prev["start"], end=scene["end"], kind="dialogue",
+                                  laugh_context=prev.get("laugh_context", []) + scene.get("laugh_context", []),
                                   reasons=[f"{_time(cut)} — возможная игра слов на стыке сцен."]
                                   + prev["reasons"] + scene["reasons"],
                                   doubts=prev["doubts"] + scene["doubts"])
@@ -127,7 +130,7 @@ def extra_scenes(segments, events, existing, start, end):
                                   kind="speech", reasons=reasons,
                                   doubts=["Проверьте смысл реплик и происходящее в игре."]))
     selected = []
-    for scene in sorted(proposals, key=lambda s: (-s["score"], s["start"])):
+    for scene in sorted(proposals, key=priority_key):
         if not _near(selected, scene["start"], scene["end"]):
             selected.append(scene)
     return selected
