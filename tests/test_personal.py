@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.personal import choose, history, rank
+from app.personal import choose, history, mixed_selection, quotas, rank
 from app.ratings import save
 
 
@@ -11,6 +11,29 @@ def scene(t: int, score: int = 50) -> dict:
 
 
 class PersonalTests(unittest.TestCase):
+    def test_mixed_quotas_and_neutral_unseen(self):
+        self.assertEqual(quotas(15), (9, 4, 2))
+        self.assertEqual(quotas(20), (12, 5, 3))
+        with self.assertRaises(ValueError):
+            quotas(0)
+        pool = rank([scene(i * 10) for i in range(20)], [], [], .1)
+        picks = mixed_selection(pool, rough=[(180, 200)], final=[(190, 195)])
+        for name, size in zip(("preferred", "discovery", "experimental"), (9, 4, 2)):
+            self.assertEqual(sum(c["bucket"] == name for c in picks), size)
+        self.assertEqual([c["edit_bonus"] for c in picks[-2:]], [4, 10])
+        self.assertTrue(all(c["edit_bonus"] == 0 for c in picks[:-2]))
+        self.assertTrue(all(c["outside_edits"] for c in picks if c["bucket"] == "discovery"))
+        self.assertTrue(all("bucket" not in c for c in pool))
+
+    def test_mixed_fallback_respects_gap(self):
+        pool = rank([scene(i * 5) for i in range(40)], [], [], .1)
+        picks = mixed_selection(pool, rough=[], final=[(0, 200)], gap=2)
+        self.assertEqual(len(picks), 15)
+        self.assertEqual(sum(c["bucket"] == "fallback" for c in picks), 6)
+        self.assertTrue(all(a["end"] + 2 <= b["start"] for a,b in zip(picks, picks[1:])))
+        with self.assertRaises(ValueError):
+            mixed_selection(pool, rough=[(5, 2)], final=[])
+
     def test_ratings_shift_priority_but_leave_quiet_slot(self):
         prior = [dict(scene(0), rating=10), dict(scene(10), rating=1)]
         events = [dict(role="discord", category="laughter", peak=t, score=.1)
