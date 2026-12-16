@@ -75,7 +75,7 @@ def run(manifest: Path, selection: Path, config: Path, device: str) -> Path:
 
         for stage in ("Whisper", "YAMNet", "Qwen"):
             print(stage, flush=True)
-            with monitor("gentle", runtime.gpu_index, observe=record) as check:
+            with monitor("gentle", runtime.gpu_index, before_model=True, observe=record) as check:
                 if stage == "Whisper":
                     transcript = speech.run(manifest, start, seconds, settings, "large-v3-turbo", check)
                     print(transcript, flush=True)

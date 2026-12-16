@@ -9,6 +9,20 @@ COOL = Sample(44, 40, 3, 6000, 4000, 50000)
 
 
 class ResourceTests(unittest.TestCase):
+    @patch("app.resources.write_event")
+    def test_pre_model_cooling_only_at_start(self, log):
+        readings = iter(replace(COOL, cpu_c=c) for c in (71, 69, 68, 71, 70))
+        guard = Guard(lambda: next(readings))
+        guard.poll(before_model=True)
+        self.assertEqual(guard.mode, "pause")
+        with patch.object(guard.lock, "wait", side_effect=lambda _: guard.poll()) as wait:
+            guard.checkpoint()
+        self.assertEqual(wait.call_count, 2)
+        guard.poll()
+        self.assertEqual(guard.mode, "slow")
+        guard.poll(before_model=True)
+        self.assertEqual(guard.mode, "slow")
+
     def test_thresholds(self):
         self.assertEqual(state(COOL), "ready")
         self.assertEqual(state(replace(COOL, cpu_c=69)), "ready")

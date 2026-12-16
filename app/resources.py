@@ -76,6 +76,9 @@ def emergency(s: Sample) -> bool:
     return s.cpu_c >= 85 or s.gpu_c >= 75
 
 
+CPU_SLOW_C = 70
+
+
 def state(s: Sample, paused: bool = False) -> str:
     if not (0 < s.cpu_c <= 125 and 0 < s.gpu_c <= 125 and 0 <= s.gpu_percent <= 100):
         raise ResourceError("Некорректные показания датчиков.")
@@ -83,7 +86,7 @@ def state(s: Sample, paused: bool = False) -> str:
         raise ResourceError("Недостаточно свободной RAM, VRAM или места на диске.")
     if s.cpu_c >= 80 or s.gpu_c >= 70 or (paused and (s.cpu_c > 68 or s.gpu_c > 58)):
         return "pause"
-    if s.cpu_c >= 70 or s.gpu_c >= 65 or s.gpu_percent > 60:
+    if s.cpu_c >= CPU_SLOW_C or s.gpu_c >= 65 or s.gpu_percent > 60:
         return "slow"
     return "ready"
 
@@ -103,10 +106,11 @@ class Guard:
         self.max_cpu = self.max_gpu = self.samples = 0
         self.generation = 0
 
-    def poll(self) -> None:
+    def poll(self, *, before_model: bool = False) -> None:
         try:
             reading = self.read()
-            mode = state(reading, self.mode == "pause")
+            cooling = before_model and reading.cpu_c > CPU_SLOW_C
+            mode = state(reading, self.mode == "pause" or cooling)
             with self.lock:
                 if emergency(reading):
                     self.generation += 1
@@ -158,12 +162,13 @@ class Guard:
 
 @contextmanager
 def monitor(profile: str, index: int, *,
+            before_model: bool = False,
             observe: Callable[[Sample, str], None] | None = None) -> Iterator[Callable[[], None]]:
     if profile == "standard":
         yield unchecked
         return
     guard = Guard(lambda: sample(index), observe)
-    guard.poll()
+    guard.poll(before_model=before_model)
     thread = threading.Thread(target=guard.watch, daemon=True)
     thread.start()
     try:
