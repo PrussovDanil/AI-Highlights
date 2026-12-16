@@ -18,8 +18,8 @@ def render(source: Path) -> Path:
 <style>
 body{background:#0e151e;color:#eef5fc;font:16px/1.55 system-ui;margin:auto;padding:4%;max-width:1100px}
 h1{font-size:clamp(24px,4vw,40px);margin:8px 0}strong{color:#77ebd1}b{color:#ffb56a}
-div{overflow:auto;margin:16px 0;border-radius:16px;background:#162332}
-svg{width:100%;height:auto;display:block;touch-action:pan-y;cursor:crosshair}
+#thermal-report>.panel{overflow:auto;margin:16px 0;border-radius:16px;background:#162332}
+#chart{width:100%;height:auto;display:block;touch-action:pan-y;cursor:crosshair}
 table{width:100%;border-collapse:collapse}
 output{display:block;padding:12px 16px;background:#203346;font-variant-numeric:tabular-nums}
 input{width:92%;margin:8px 4% 16px;accent-color:#77ebd1}
@@ -30,15 +30,15 @@ table,tbody,tr,td{display:block}tr:first-child{display:none}
 td:not(:first-child){display:flex;justify-content:space-between}
 td:before{content:attr(data-label);color:#b8c8da}td{padding:6px 14px}
 td:first-child{color:#77ebd1;font-weight:bold;background:#203346}
-svg text{font-size:30px}svg .minor{display:none}
-svg polyline{stroke-width:4}svg circle{r:4}
+#chart text{font-size:30px}#chart .minor{display:none}
+#chart polyline{stroke-width:4}#chart circle{r:4}
 }
-text{fill:#c4d2e1;font-size:14px}td,th{padding:14px;text-align:right;border-bottom:1px solid #2c4052}
+svg#chart text{fill:#c4d2e1}text{font-size:14px}td,th{padding:14px;text-align:right;border-bottom:1px solid #2c4052}
 td:first-child,th:first-child{text-align:left}p,small{color:#b8c8da}circle:hover{r:5}
-</style><strong>AI HIGHLIGHTS · ЩАДЯЩИЙ РЕЖИМ</strong>
+</style><body><main id="thermal-report"><strong>AI HIGHLIGHTS · ЩАДЯЩИЙ РЕЖИМ</strong>
 <h1>Нагрев при обработке записи</h1>
 <b>● CPU · 85 °C</b> &nbsp; <strong>● GPU · 75 °C</strong> &nbsp; пороги остановки
-<div><svg id="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 424" role="img" aria-label="График температур по времени">"""]
+<div class="panel"><svg id="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 424" role="img" aria-label="График температур по времени">"""]
 
     def x(row: dict) -> float:
         return 74 + 850 * row["t"] / duration
@@ -103,11 +103,11 @@ chart.onpointerdown=select;chart.onpointermove=select;
 show(rows.reduce((best,r,i)=>r[3]>rows[best][3]?i:best,0));
 </script><small>Время от запуска, мин:сек. Пунктир показывает пороги прерывания.
 Коснись графика или перемести ползунок, чтобы посмотреть замер.</small>
-<div><table><tr><th>Модель</th>""")
+<div class="panel"><table><tr><th>Модель</th>""")
     parts.append("".join(f"<th>{label}</th>" for label in labels) + "</tr>")
     parts.extend(table)
     parts.append("</table></div><p>Память — свободный остаток в МиБ. Между замерами возможны "
-                 "краткие пики. На графике показано время до последнего замера.</p></html>")
+                 "краткие пики. На графике показано время до последнего замера.</p></main></body></html>")
     target = source.with_suffix(".html")
     with target.open("x", encoding="utf8") as stream:
         stream.write("".join(parts))
