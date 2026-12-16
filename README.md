@@ -574,3 +574,17 @@ with humor_session(runtime) as analyze:
 ### Диалоги без уверенного смеха
 
 Экспериментальная функция `app.quiet_humor.quiet_candidates(speech, events, start, end, settings.laughter)` принимает сегменты Whisper, события YAMNet и границы записи в секундах. Передавайте полные отчёты за один и тот же интервал. В результате start и end ограничивают окно просмотра, cues содержит причины и время завязки и ответа. weak отмечает слабый сигнал смеха на голосовых дорожках. Отсутствие сигнала не гарантирует тишину. Сцены с уверенным смехом внутри окна исключаются. Основное ранжирование не меняется.
+
+### Визуальные кандидаты без речи и смеха
+
+Эксперимент app.silent использует FFmpeg, NumPy из requirements-gpu.txt и gentle. Для каждого блока передавайте проверенные через check_reports отчёты Whisper и YAMNet одного исходника. Время задано в секундах исходника, позиции VAD внутри блока в отсчётах 16 кГц.
+
+~~~python
+from app.silent import silent_windows, activity_sample, scan_windows
+
+starts = silent_windows(transcript["tracks"], sounds["events"], settings.laughter)
+sample = activity_sample(starts, sounds["events"], limit=10)
+candidates = scan_windows(source, sample, settings.runtime)
+~~~
+
+Вместо sample можно передать starts для проверки всех окон блока. Выбор по игровой активности экономит декодирование, но может пропускать моменты без звука игры. Восьмисекундные окна не пересекают границы блока. Метки движения приблизительные (4 кадра/с), не являются оценками смешного или границами монтажа. Звуковые дорожки не меняются.
