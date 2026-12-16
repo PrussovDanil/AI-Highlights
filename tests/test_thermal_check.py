@@ -39,5 +39,9 @@ class ThermalTests(unittest.TestCase):
             page = render(src).read_text(encoding="utf8")
             self.assertIn("&lt;model&gt;", page)
             self.assertEqual(page.count("<circle "), 2)
+            self.assertNotIn("min-width:700px", page)
+            self.assertIn('type="range" min="0" max="0"', page)
+            self.assertIn("chart.onpointerdown", page)
+            self.assertNotIn("<model>", page)
             with self.assertRaises(FileExistsError):
                 render(src)
