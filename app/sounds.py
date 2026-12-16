@@ -137,7 +137,7 @@ def run(manifest: Path, settings: Settings, start: int, seconds: int, threshold:
         raise SoundError("Окно за пределами записи.")
     events = []
     coverage = {}
-    with managed(checkpoint, _yamnet, settings.runtime.cpu_threads) as compute:
+    with managed(checkpoint, _yamnet, settings.runtime.yamnet_threads) as compute:
         names = compute(None)
         for role, (origin, audio) in windows.items():
             coverage[role] = {"origin_seconds": str(origin), "samples": len(audio)}

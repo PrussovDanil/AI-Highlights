@@ -3,13 +3,21 @@ from fractions import Fraction
 from pathlib import Path
 
 from app.sounds import HOP, INPUT, SoundError, candidates, frames, init_model
-from app.settings import Laughter
+from app.settings import Laughter, Runtime
 
 try:
     import numpy as np
     import onnxruntime
 except ImportError:
     np = None
+
+
+class ThreadTests(unittest.TestCase):
+    def test_yamnet_limit_is_specific_to_gentle(self) -> None:
+        for profile, expected in (("gentle", 1), ("standard", 2)):
+            runtime = Runtime(2, "cuda", 0, "float16", "large-v3-turbo", profile)
+            self.assertEqual(runtime.yamnet_threads, expected)
+            self.assertEqual(runtime.cpu_threads, 2)
 
 
 @unittest.skipIf(np is None, "Optional sound dependencies")

@@ -30,6 +30,10 @@ class Runtime:
     model: str
     profile: str = "standard"
 
+    @property
+    def yamnet_threads(self) -> int:
+        return 1 if self.profile == "gentle" else self.cpu_threads
+
 
 @dataclass(frozen=True, slots=True)
 class Laughter:
