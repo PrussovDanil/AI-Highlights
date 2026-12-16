@@ -9,7 +9,26 @@ from pathlib import Path
 from app.audio import RATE
 
 _ROLES = {"microphone": "Микрофон", "discord": "Discord", "game": "Игра"}
-_GAINS = {"microphone": (0.55, 0.28), "discord": (0.28, 0.55), "game": (0.16, 0.16)}
+GAME_GAIN = 10 ** (-6 / 20)
+_GAINS = {"microphone": (0.55, 0.28), "discord": (0.28, 0.55),
+          "game": (0.16 * GAME_GAIN, 0.16 * GAME_GAIN)}
+
+
+def preview_mix(tracks: list[dict]) -> str:
+    """Attenuate game before equal-weight amix to preserve both voice levels."""
+    inputs = {}
+    for track in tracks:
+        role, index = track["role"], track["index"]
+        if role not in _GAINS:
+            continue
+        if type(index) is not int or index < 0 or role in inputs or index in inputs.values():
+            raise ValueError("Проверьте индексы звуковых дорожек.")
+        inputs[role] = index
+    if inputs.keys() != _GAINS.keys():
+        raise ValueError("Для превью нужны микрофон, Discord и игра.")
+    return (f"[0:{inputs['game']}]volume={GAME_GAIN:.9f}[game];"
+            f"[0:{inputs['microphone']}][0:{inputs['discord']}][game]"
+            "amix=inputs=3:normalize=1[mix]")
 
 
 def _clock(seconds: float) -> str:
