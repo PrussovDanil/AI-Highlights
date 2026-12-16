@@ -11,7 +11,8 @@ COOL = Sample(44, 40, 3, 6000, 4000, 50000)
 class ResourceTests(unittest.TestCase):
     def test_thresholds(self):
         self.assertEqual(state(COOL), "ready")
-        for field in (dict(cpu_c=75), dict(gpu_c=65), dict(gpu_percent=61)):
+        self.assertEqual(state(replace(COOL, cpu_c=69)), "ready")
+        for field in (dict(cpu_c=70), dict(cpu_c=79), dict(gpu_c=65), dict(gpu_percent=61)):
             self.assertEqual(state(replace(COOL, **field)), "slow")
         for field in (dict(cpu_c=80), dict(gpu_c=70)):
             self.assertEqual(state(replace(COOL, **field)), "pause")

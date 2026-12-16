@@ -83,7 +83,7 @@ def state(s: Sample, paused: bool = False) -> str:
         raise ResourceError("Недостаточно свободной RAM, VRAM или места на диске.")
     if s.cpu_c >= 80 or s.gpu_c >= 70 or (paused and (s.cpu_c > 68 or s.gpu_c > 58)):
         return "pause"
-    if s.cpu_c >= 75 or s.gpu_c >= 65 or s.gpu_percent > 60:
+    if s.cpu_c >= 70 or s.gpu_c >= 65 or s.gpu_percent > 60:
         return "slow"
     return "ready"
 
