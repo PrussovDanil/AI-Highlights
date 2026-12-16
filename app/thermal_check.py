@@ -5,8 +5,11 @@ import hashlib
 import json
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import TextIO
 
 from app import dialogue, sounds, speech
 from app.resources import ResourceError, Sample, emergency, monitor
@@ -32,6 +35,23 @@ def windows(report: dict, digest: str) -> list[dict]:
     return result
 
 
+@contextmanager
+def measurement_log(path: Path) -> Iterator[TextIO]:
+    stream = path.open("x", encoding="utf8")
+    try:
+        with stream:
+            yield stream
+    except (Exception, KeyboardInterrupt):
+        try:
+            if path.stat().st_size:
+                print(render(path, interrupted=True), flush=True)
+        except Exception:
+            # Preserve the original shutdown reason even if reporting fails.
+            print("Не удалось построить график по неполному журналу.", flush=True)
+        raise
+    print(render(path), flush=True)
+
+
 def run(manifest: Path, selection: Path, config: Path, device: str) -> Path:
     settings = load_settings(config)
     runtime = settings.runtime
@@ -47,7 +67,7 @@ def run(manifest: Path, selection: Path, config: Path, device: str) -> Path:
     out = Path(tempfile.mkdtemp(prefix="thermal-", dir=root))
     print(out, flush=True)
     clock = time.monotonic()
-    with (out / "samples.jsonl").open("x", encoding="utf8") as log:
+    with measurement_log(out / "samples.jsonl") as log:
         def record(reading: Sample, mode: str) -> None:
             row = dict(asdict(reading), t=round(time.monotonic()-clock, 3), stage=stage,
                        state=mode, emergency=emergency(reading))
@@ -71,7 +91,6 @@ def run(manifest: Path, selection: Path, config: Path, device: str) -> Path:
                     answers = dialogue.run(path, transcript, runtime.cpu_threads, device, check)
                     print(answers, flush=True)
             print(f"{stage} done {time.monotonic()-clock:.2f}", flush=True)
-    print(render(out / "samples.jsonl"), flush=True)
     return out
 
 

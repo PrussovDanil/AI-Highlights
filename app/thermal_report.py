@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 
 
-def render(source: Path) -> Path:
+def render(source: Path, *, interrupted: bool = False) -> Path:
     rows = [json.loads(line) for line in source.read_text(encoding="utf8").splitlines()]
     if not rows:
         raise ValueError("Нет замеров.")
@@ -37,6 +37,7 @@ svg#chart text{fill:#c4d2e1}text{font-size:14px}td,th{padding:14px;text-align:ri
 td:first-child,th:first-child{text-align:left}p,small{color:#b8c8da}circle:hover{r:5}
 </style><body><main id="thermal-report"><strong>AI HIGHLIGHTS · ЩАДЯЩИЙ РЕЖИМ</strong>
 <h1>Нагрев при обработке записи</h1>
+""", "<p><b>Проверка прервана. Показаны только собранные замеры.</b></p>" if interrupted else "", """
 <b>● CPU · 85 °C</b> &nbsp; <strong>● GPU · 75 °C</strong> &nbsp; пороги остановки
 <div class="panel"><svg id="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 424" role="img" aria-label="График температур по времени">"""]
 
