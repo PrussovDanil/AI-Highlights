@@ -90,8 +90,10 @@ def state(s: Sample, paused: bool = False) -> str:
 
 class Guard:
     """Poll independently even during native inference. Gate each new work unit."""
-    def __init__(self, read: Callable[[], Sample]):
+    def __init__(self, read: Callable[[], Sample],
+                 observe: Callable[[Sample, str], None] | None = None):
         self.read = read
+        self.observe = observe
         self.stop = threading.Event()
         self.lock = threading.Condition()
         self.mode = "ready"
@@ -114,6 +116,8 @@ class Guard:
                 old, self.mode = self.mode, mode
                 self.updated = time.monotonic()
                 self.lock.notify_all()
+            if self.observe:
+                self.observe(reading, mode)
             if old != mode:
                 print(f"CPU {reading.cpu_c} °C · GPU {reading.gpu_c} °C · {mode}",
                       file=sys.stderr, flush=True)
@@ -153,11 +157,12 @@ class Guard:
 
 
 @contextmanager
-def monitor(profile: str, index: int) -> Iterator[Callable[[], None]]:
+def monitor(profile: str, index: int, *,
+            observe: Callable[[Sample, str], None] | None = None) -> Iterator[Callable[[], None]]:
     if profile == "standard":
         yield unchecked
         return
-    guard = Guard(lambda: sample(index))
+    guard = Guard(lambda: sample(index), observe)
     guard.poll()
     thread = threading.Thread(target=guard.watch, daemon=True)
     thread.start()
