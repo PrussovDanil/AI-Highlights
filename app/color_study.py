@@ -72,3 +72,18 @@ def evaluate(model: dict[str, Vector], samples: list[tuple[str, Vector]]) -> dic
                    if min(sorted(model), key=lambda key: dist(model[key], vector)) == label)
     return dict(counts=dict(counts), hits=dict(hits), correct=sum(hits.values()),
                 baseline=counts["dialogue"], balanced=mean(hits[k]/n for k, n in counts.items()))
+
+
+def combine(model: dict[str, Vector], vector: Vector | None, category: str) -> str:
+    """Experiment only. Voice cues alone cannot justify a sensitive label."""
+    if category not in {*LABELS.values(), "unknown"}:
+        raise ValueError("Invalid text category")
+    if category != "dialogue" or vector is None:
+        return category
+    if (set(model) != set(LABELS.values()) or
+            any(len(v) != 6 or not all(map(isfinite, v)) for v in [vector, *model.values()])):
+        raise ValueError("Invalid scene features")
+    distances = {name: dist(center, vector) for name, center in model.items()}
+    if distances["calm"] < min(distances["dark"], distances["dialogue"]):
+        return "calm"
+    return category

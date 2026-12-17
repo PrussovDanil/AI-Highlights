@@ -30,3 +30,13 @@ class ColorStudyTests(unittest.TestCase):
         self.assertEqual(metrics["correct"], 3)
         self.assertEqual(metrics["balanced"], 1)
         self.assertEqual(metrics["baseline"], 1)
+
+    def test_voice_cannot_add_sensitive_label_or_override_abstention(self):
+        from app.color_study import combine
+        model = {"calm": (0,) * 6, "dialogue": (1,) * 6, "dark": (.8,) * 6}
+        self.assertEqual(combine(model, model["dark"], "dialogue"), "dialogue")
+        self.assertEqual(combine(model, model["calm"], "unknown"), "unknown")
+        self.assertEqual(combine(model, model["calm"], "dark"), "dark")
+        self.assertEqual(combine(model, None, "dialogue"), "dialogue")
+        with self.assertRaises(ValueError):
+            combine(model, (float("nan"),) * 6, "dialogue")
