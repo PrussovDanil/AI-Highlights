@@ -53,6 +53,9 @@ def trace(lines: list[dict], first: float, last: float, left: float, right: floa
         if i and delay <= 3 and PIVOT.search(answer["text"].strip()) and answer["start"]-before[i-1]["end"] <= 4:
             choices.append((7-delay, before[i-1], answer, "pivot"))
         for setup in before[max(0, i-6):i]:
+            # A short interjection entirely inside another line is not its payoff.
+            if answer["end"] <= setup["end"]:
+                continue
             gap = answer["start"]-setup["end"]
             echo = _echo(setup, answer)
             question = ("?" in setup["text"] and "?" not in answer["text"]

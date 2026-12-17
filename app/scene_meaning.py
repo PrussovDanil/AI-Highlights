@@ -129,6 +129,13 @@ def extend_context(scene: dict, speech: list[dict], events: list[dict],
     context = scene.get("laugh_context", [])
     if context and context[0]["link"] in ("nearby", "unknown"):
         first = context[0]["first"]
+        # Retain the lead-in when the conversation explicitly points at written text.
+        written = [s["start"] for s in speech if s["role"] in VOICES and not s.get("review")
+                   and max(left, first-30) <= s["start"] < first
+                   and re.search(r"\b(?:в чате|в чат|написал[аи]?|написано|прочитай)\b",
+                                 s["text"], re.I)]
+        if written:
+            a = min(a, max(left, b-120, max(written)-2))
         prior = [e["peak"] for e in events if e["role"] in VOICES and e["category"] == "laughter"
                  and e.get("feedback") not in ("rejected", "uncertain")
                  and (e.get("tier") == "confident" or e.get("feedback") == "confirmed")

@@ -100,3 +100,20 @@ class LaughContextTests(unittest.TestCase):
         self.assertEqual(extend_context(scene, lines, [laugh(19)], 12, 60)["start"], 15.5)
         self.assertEqual(extend_context(scene, lines, [laugh(19)], 20, 60)["start"], 35)
         self.assertEqual(extend_context(scene, lines, [laugh(19, feedback="rejected")], 12, 60)["start"], 35)
+
+    def test_interjection_inside_question_is_not_an_answer(self):
+        question = dict(say(4, "Куда он ушёл?"), end=7)
+        scene, = select_scenes([question, say(5, "Спасибо.", "microphone")], [laugh(8)], 0, 20)
+        self.assertEqual(scene["laugh_context"][0]["link"], "nearby")
+        crossing = dict(say(6.5, "За угол.", "microphone"), end=8)
+        scene, = select_scenes([question, crossing], [laugh(9)], 0, 20)
+        self.assertEqual(scene["laugh_context"][0]["link"], "exchange")
+
+    def test_unclear_reaction_preserves_recent_chat_reference(self):
+        from app.scene_meaning import extend_context
+        scene = dict(start=35, end=50, peak=40, laugh_context=[dict(first=40, link="nearby")])
+        lines = [say(12, "Что там написано?")]
+        self.assertEqual(extend_context(scene, lines, [], 0, 60)["start"], 10)
+        self.assertEqual(extend_context(scene, lines, [], 11, 60)["start"], 11)
+        self.assertEqual(extend_context(scene, lines, [], 20, 60)["start"], 35)
+        self.assertEqual(extend_context(scene, [dict(lines[0], review=["timing"])], [], 0, 60)["start"], 35)

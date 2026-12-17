@@ -4,7 +4,7 @@ from math import isfinite
 
 from app.laugh_context import MAX_SCENE, linked_waves, priority_key, trace
 
-ALGORITHM_VERSION = "local-v6"
+ALGORITHM_VERSION = "local-v6.1"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
