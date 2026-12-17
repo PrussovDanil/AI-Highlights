@@ -8,7 +8,7 @@ TAIL = 10
 MAX_SCENE = 120
 FILLER = re.compile(r"(?:а+|о+|э+|(?:ха)+|(?:ах)+|да|ну|угу|ага|м+|бля(?:дь)?)", re.I)
 CONTINUATION = re.compile(r"^(?:я[- ]то|я (?:думал|надеялся|хотел)|а (?:не|он|ты)|"
-                          r"потому что|в смысле|просто|зато|то есть|короче|вот почему)\b", re.I)
+                          r"потому что|поэтому|в смысле|просто|зато|то есть|короче|вот почему)\b", re.I)
 PIVOT = re.compile(r"^(?:ну ладно[, ]+я|зато|хотя бы|ну зато|я[- ]то думал|в итоге|ничего не)\b", re.I)
 COMMON = {"ладно", "короче", "хорошо", "знаешь", "просто", "сейчас", "только", "теперь", "вообще", "давай", "блядь", "блять",
           "тогда", "потом", "этого", "очень", "когда", "нахуй", "может", "здесь"}
@@ -35,6 +35,60 @@ def linked_waves(lines: list[dict], first: float, last: float, next_end: float) 
 def _echo(left: dict, right: dict) -> bool:
     return (left["text"].casefold() != right["text"].casefold()
             and bool(_words(left) & _words(right)))
+
+
+def dialogue_bridge(lines: list[dict], last: float, following: float) -> bool:
+    """Require speech across the gap, not just proximity of two laughs."""
+    rows = [x for x in lines if last-2 <= x["start"] < following+1 and _useful(x)]
+    if len(rows) < 2 or rows[0]["start"] > last+4:
+        return False
+    # A repeated name or phrase can complete a joke after the second reaction.
+    if following-last <= 13 and any(
+            len(_words(x) & _words(y)) >= 2 for x in rows
+            for y in lines if following <= y["start"] <= following+10 and _useful(y)):
+        return True
+    cursor = last
+    for row in rows:
+        if row["start"] > cursor+4:
+            return False
+        cursor = max(cursor, row["end"])
+    if cursor < following-4:
+        return False
+    echoed = any(_echo(x, y) for i, x in enumerate(rows) for y in rows[i+1:])
+    if following-last > 13:
+        return echoed and any("?" in x["text"] for x in rows)
+    return echoed or (len(rows) >= 3 and len({x["role"] for x in rows}) > 1)
+
+
+def story_tail(lines: list[dict], first: float, last: float, finish: float,
+               limit: float) -> float:
+    """Follow complete sentences while the same exchange continues."""
+    prior = [s for s in lines if first-8 <= s["start"] < last and _useful(s)]
+    cursor = last
+    for row in lines:
+        if row["start"] < last or not _useful(row):
+            continue
+        if row["start"] > last+40 or row["end"] > limit:
+            break
+        if row["start"] > cursor+4:
+            if row["start"] > cursor+8 or not any(_echo(p, row) for p in prior[-4:]):
+                break
+        related = (any(_echo(p, row) for p in prior[-6:])
+                   or CONTINUATION.search(row["text"].strip())
+                   or (prior and prior[-1]["text"].rstrip().endswith((",", "?", "…"))))
+        phrase = re.findall(r"\w+", row["text"].casefold())[:2]
+        repeated = len(phrase) == 2 and any(
+            " ".join(phrase) in " ".join(re.findall(r"\w+", p["text"].casefold()))
+            for p in prior[-3:])
+        # A long conversation can drift. Require a callback to the initial exchange.
+        if row["start"] > last+14 and not any(
+                p["start"] <= last+5 and _echo(p, row) for p in prior):
+            break
+        if related or repeated or row["start"] <= last+5:
+            finish = max(finish, row["end"])
+        cursor = max(cursor, row["end"])
+        prior.append(row)
+    return finish
 
 
 def trace(lines: list[dict], first: float, last: float, left: float, right: float) -> dict:

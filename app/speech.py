@@ -30,6 +30,38 @@ DECODING = dict(
 )
 
 
+GAME_TERMS = ("ульта", "ультанул", "ультануть", "ультимейт", "промахнулся",
+              "тимкилл", "тиммейт", "хил", "хилить", "ганк", "кулдаун",
+              "стан", "застанил", "бафф", "дебафф", "респаун", "катка", "фраг")
+
+
+def vocabulary(path: Path | None = None) -> str:
+    """Short decoder hints, never a find-and-replace on recognized words."""
+    terms = list(GAME_TERMS)
+    if path is not None:
+        if path.stat().st_size > 8192:
+            raise ValueError("Слишком большой словарь")
+        for raw in path.read_text("utf-8-sig").splitlines():
+            term = raw.strip()
+            if not term or term.startswith("#"):
+                continue
+            if not re.fullmatch(r"[\w][\w .'-]{0,47}", term):
+                raise ValueError("Проверьте термин в словаре")
+            if term.casefold() not in {s.casefold() for s in terms}:
+                terms.append(term)
+    result = ", ".join(terms)
+    if len(result) > 360:
+        raise ValueError("Сократите словарь до 360 символов вместе с базовыми терминами")
+    return result
+
+
+DEFAULT_HINTS = vocabulary()
+
+
+def decoding(hints: str | None) -> dict:
+    return dict(DECODING, hotwords=hints) if hints else DECODING.copy()
+
+
 def groups(intervals: list[dict]) -> list[tuple[int, int]]:
     """Keep short pauses intact. Decode each sample at most once per track."""
     spans: list[tuple[int, int]] = []
@@ -54,8 +86,8 @@ def detect(origin: Fraction, audio: Any) -> dict:
 
 
 def recognize(model: Any, role: str, audio: Any, plan: dict,
-              checkpoint: Callable[[], None] = unchecked) -> dict:
-    return _recognize(lambda part: model.transcribe(part, **DECODING)[0],
+              checkpoint: Callable[[], None] = unchecked, *, hints: str | None = DEFAULT_HINTS) -> dict:
+    return _recognize(lambda part: model.transcribe(part, **decoding(hints))[0],
                       role, audio, plan, checkpoint)
 
 
@@ -132,7 +164,7 @@ def _vad():
 
 
 @contextmanager
-def _whisper(folder: Path, runtime: Any):
+def _whisper(folder: Path, runtime: Any, hints: str | None = DEFAULT_HINTS):
     os.environ["HF_HUB_OFFLINE"] = "1"
     if runtime.device == "cuda":
         configure_cuda()
@@ -147,13 +179,13 @@ def _whisper(folder: Path, runtime: Any):
     def decode(part: Any) -> Any:
         if part is None:
             return model.model.device, model.model.compute_type
-        return list(model.transcribe(part, **DECODING)[0])
+        return list(model.transcribe(part, **decoding(hints))[0])
 
     yield decode
 
 
 def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
-        checkpoint: Callable[[], None] = unchecked) -> Path:
+        checkpoint: Callable[[], None] = unchecked, *, hints: str | None = DEFAULT_HINTS) -> Path:
     if not 1 <= seconds <= 600:
         raise SpeechInputError("Выберите от 1 до 600 секунд.")
     windows = load_window(manifest, settings.tracks, start, seconds)
@@ -180,13 +212,13 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
         digest = hashlib.file_digest(weights, "sha256").hexdigest()
     before = time.perf_counter()
     results = {}
-    with managed(checkpoint, _whisper, folder, runtime) as decode:
+    with managed(checkpoint, _whisper, folder, runtime, hints) as decode:
         device, compute_type = decode(None)
         loaded = time.perf_counter()
         for role, (_, audio) in windows.items():
             results[role] = _recognize(decode, role, audio, plans[role])
     data.update(
-        tracks=results, model=name, model_sha256=digest, decoding=DECODING,
+        tracks=results, model=name, model_sha256=digest, decoding=decoding(hints),
         faster_whisper=version("faster-whisper"), ctranslate2=version("ctranslate2"),
         device=device, compute_type=compute_type,
         load_seconds=loaded - before, inference_seconds=time.perf_counter() - loaded,
@@ -205,15 +237,20 @@ def main() -> int:
     parser.add_argument("--model", choices=("tiny", "base", "small", "medium", "large-v3",
                                             "large-v3-turbo"))
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
+    parser.add_argument("--game-slang", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--vocabulary", type=Path, help="Extra gaming terms, one per line")
     args = parser.parse_args()
     level = "INFO"
     event = Event.SPEECH_FAILED
     try:
         settings = load_settings(args.config)
         level = settings.log_level
+        if not args.game_slang and args.vocabulary:
+            parser.error("--vocabulary requires --game-slang")
+        hints = vocabulary(args.vocabulary) if args.game_slang else None
         with monitor(settings.runtime.profile, settings.runtime.gpu_index) as check:
             path = run(args.manifest, args.start, args.seconds, settings,
-                       args.model or settings.runtime.model, check)
+                       args.model or settings.runtime.model, check, hints=hints)
         print(path)
         event = Event.SPEECH_READY
     except (ConfigError, SpeechInputError, ResourceError) as exc:

@@ -2,9 +2,9 @@
 
 from math import isfinite
 
-from app.laugh_context import MAX_SCENE, linked_waves, priority_key, trace
+from app.laugh_context import MAX_SCENE, dialogue_bridge, linked_waves, priority_key, story_tail, trace
 
-ALGORITHM_VERSION = "local-v6.1"
+ALGORITHM_VERSION = "local-v6.2"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
@@ -94,6 +94,10 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
         begin = min(begin, max(left, first-24))
     if context_link["follow_end"] is not None:
         finish = max(finish, context_link["follow_end"])
+    if strength >= 2:
+        extended = story_tail(lines, first, last, finish, min(right, begin+MAX_SCENE-1))
+        if extended > finish:
+            finish = context_link["follow_end"] = extended
     # Avoid entering partway through a sentence when the visual lead-in was extended.
     for row in reversed(lines):
         if row["start"] < begin < row["end"] and row["start"] >= first-30:
@@ -192,8 +196,12 @@ def select_scenes(segments: list[dict], events: list[dict], start: float, end: f
             first = prior[0]["start"]
             last = max(e["end"] for e in prior)
             until = max(e["end"] for e in wave)
-            if (wave[0]["start"] - last <= 9 and until-first <= 80
-                    and linked_waves(_near(speech, first-10, until+6), first, last, until)):
+            gap = wave[0]["start"] - last
+            if (gap <= 24 and until-first <= 80 and (
+                    (gap <= 9 and linked_waves(_near(speech, first-10, until+6), first, last, until))
+                    or (any(_strength(e) >= 2 for e in prior + wave)
+                        and dialogue_bridge(_near(speech, last-2, wave[0]["start"]+10),
+                                            last, wave[0]["start"])))):
                 prior.extend(wave)
                 continue
         connected.append(wave)
@@ -203,7 +211,15 @@ def select_scenes(segments: list[dict], events: list[dict], start: float, end: f
     for i, group in enumerate(groups):
         right = end
         if i + 1 < len(groups):
-            right = _divider(max(e["end"] for e in group), groups[i + 1][0]["start"], speech)
+            last = max(e["end"] for e in group)
+            following = groups[i + 1][0]["start"]
+            right = _divider(last, following, speech)
+            if following-last > 25 and any(_strength(e) >= 2 for e in group):
+                # Reserve a lead-in for the next scene while allowing a delayed payoff.
+                tail = story_tail(_near(speech, left, following), group[0]["start"],
+                                  last, right, following-15)
+                if tail > right:
+                    right = min(tail+.5, following-15)
         scene = _scene(group, speech, reactions, game, left, right)
         if scene:
             scenes.append(scene)

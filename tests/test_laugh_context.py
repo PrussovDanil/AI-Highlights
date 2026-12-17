@@ -117,3 +117,28 @@ class LaughContextTests(unittest.TestCase):
         self.assertEqual(extend_context(scene, lines, [], 11, 60)["start"], 11)
         self.assertEqual(extend_context(scene, lines, [], 20, 60)["start"], 35)
         self.assertEqual(extend_context(scene, [dict(lines[0], review=["timing"])], [], 0, 60)["start"], 35)
+
+    def test_whole_exchange_across_laughter(self):
+        lines = [say(7, "Кто чинит телепорт?"), say(11, "Я чиню телепорт."),
+                 say(16, "Телепорт сломался?"), say(21, "Я сломал телепорт!", "microphone")]
+        scene, = select_scenes(lines, [laugh(10), laugh(20)], 0, 50)
+        self.assertLessEqual(scene["start"], 7)
+        self.assertGreaterEqual(scene["end"], 22)
+
+    def test_delayed_payoff_keeps_next_setup(self):
+        lines = [say(8, "Начальник обещал ремонт."), say(13, "Я начальник."),
+                 say(17, "Про какой ремонт?"), say(21, "Начальник передумал."),
+                 say(48, "Куда бежим?")]
+        a, b = sorted(select_scenes(lines, [laugh(10), laugh(50)], 0, 60),
+                      key=lambda s: s["start"])
+        self.assertGreaterEqual(a["end"], 22)
+        self.assertLessEqual(a["end"], b["start"])
+        self.assertLessEqual(b["start"], 48)
+
+    def test_silence_and_unverified_replies_do_not_connect(self):
+        lines = [say(10, "Сломал телепорт."), dict(say(16, "Сломал телепорт?"), review=["timing"]),
+                 say(30, "Куда едем?")]
+        a, b = sorted(select_scenes(lines, [laugh(10), laugh(31)], 0, 45),
+                      key=lambda s: s["start"])
+        self.assertLess(a["end"], 30)
+        self.assertLessEqual(a["end"], b["start"])

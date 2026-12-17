@@ -55,3 +55,24 @@ class SpeechTests(unittest.TestCase):
         intervals = [{"start": 0, "end": 16000}, {"start": 24000, "end": 40000},
                      {"start": 42000, "end": 450000}]
         self.assertEqual(groups(intervals), [(0, 40000), (42000, 450000)])
+
+    def test_slang_is_a_hint_not_a_rewrite(self):
+        from app.speech import vocabulary, DECODING
+        model = Mock()
+        model.transcribe.return_value = ([segment("пароход")], None)
+        track = recognize(model, "discord", self.audio, self.plan, hints=vocabulary())
+        self.assertIn("ультанул", model.transcribe.call_args.kwargs["hotwords"])
+        self.assertEqual(track["segments"][0]["text"], "пароход")
+        self.assertNotIn("hotwords", DECODING)
+
+    def test_custom_slang(self):
+        import tempfile
+        from pathlib import Path
+        from app.speech import vocabulary
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "terms.txt"
+            path.write_text("# Игроки\nУЛЬТА\nЛэш\nлэш\n", "utf-8-sig")
+            self.assertTrue(vocabulary(path).endswith(", Лэш"))
+            path.write_text("x" * 100, "utf8")
+            with self.assertRaises(ValueError):
+                vocabulary(path)
