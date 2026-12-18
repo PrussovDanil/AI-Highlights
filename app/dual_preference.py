@@ -27,10 +27,15 @@ def vector(audio: list[float], turns: list[str]) -> list[float]:
     return list(audio) + (text / max(1., np.linalg.norm(text))).tolist()
 
 
-def _matrix(rows: list[dict]) -> np.ndarray:
+def _matrix(rows: list[dict], context: bool = False) -> np.ndarray:
     x = np.asarray([r["x"] for r in rows], dtype=float)
     if not rows or x.shape != (len(rows), len(NAMES)+BINS) or not np.isfinite(x).all():
         raise ValueError("Invalid input matrix")
+    if context:
+        extra = np.asarray([r.get("context_x", []) for r in rows], dtype=float)
+        if extra.shape != (len(rows), 5) or not np.isfinite(extra).all():
+            raise ValueError("Invalid context features")
+        return np.column_stack((x, extra))
     return x
 
 
@@ -38,15 +43,15 @@ def _design(x: np.ndarray, center: np.ndarray, scale: np.ndarray) -> np.ndarray:
     return np.clip((x-center)/scale, -4, 4)
 
 
-def fit(rows: list[dict]) -> dict:
+def fit(rows: list[dict], *, context: bool = False) -> dict:
     """Fit category axes only on explicitly tagged rows. Penalize rare tags."""
-    x = _matrix(rows)
+    x = _matrix(rows, context)
     if any(type(r[k]) is not int or not 1 <= r[k] <= 10 for r in rows for k in TARGETS):
         raise ValueError("Invalid rating")
     y = np.array([[r[k] for k in TARGETS] for r in rows], dtype=float)
     center = x.mean(axis=0)
     scale = np.maximum(x.std(axis=0), 1e-6)
-    scale[len(NAMES):] = .35
+    scale[len(NAMES):len(NAMES)+BINS] = .35
     z = _design(x, center, scale)
     tagged = [i for i, r in enumerate(rows) if r.get("tags")]
     for i in tagged:
@@ -69,16 +74,17 @@ def fit(rows: list[dict]) -> dict:
     for name, design in (("plain", z), ("typed", np.column_stack((z, extra)))):
         coef = design.T @ np.linalg.solve(design @ design.T + 20*np.eye(len(z)), y-y.mean(axis=0))
         weights[name] = coef.tolist()
-    return dict(version=VERSION, categories=list(CATEGORIES), center=center.tolist(),
+    return dict(version="dual-context-v1" if context else VERSION, categories=list(CATEGORIES), center=center.tolist(),
                 scale=scale.tolist(), axes=axes.tolist(), offset=offset.tolist(),
                 prior=prior.tolist(), bias=y.mean(axis=0).tolist(), weights=weights,
                 count=len(rows), tagged=len(tagged))
 
 
 def predict(model: dict, rows: list[dict]) -> list[dict]:
-    if model["version"] != VERSION or model["categories"] != list(CATEGORIES):
+    if model["version"] not in (VERSION, "dual-context-v1") or model["categories"] != list(CATEGORIES):
         raise ValueError("Model version mismatch")
-    z = _design(_matrix(rows), np.asarray(model["center"]), np.asarray(model["scale"]))
+    x = _matrix(rows, model["version"] == "dual-context-v1")
+    z = _design(x, np.asarray(model["center"]), np.asarray(model["scale"]))
     axes = np.asarray(model["axes"])
     tag_scores = (z-model["offset"]) @ axes + model["prior"]
     result = [{"types": dict(zip(CATEGORIES, scores.tolist()))} for scores in tag_scores]
