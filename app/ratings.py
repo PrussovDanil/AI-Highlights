@@ -41,7 +41,12 @@ def parse_review(groups: list[dict], text: str) -> list[tuple]:
 
 
 def save(database: Path, selection: bytes, text: str) -> int:
-    rows = parse_review(json.loads(selection), text)
+    from app import humor_feedback
+
+    groups = json.loads(selection)
+    detailed = text.strip().startswith(humor_feedback.HEADER)
+    details = humor_feedback.parse(groups, text) if detailed else []
+    rows = [r[:5] for r in details] if detailed else parse_review(groups, text)
     digest = hashlib.sha256(selection).hexdigest()
     database.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(database)) as db, db:
@@ -55,6 +60,8 @@ def save(database: Path, selection: bytes, text: str) -> int:
             score=coalesce(excluded.score, clip_ratings.score),
             comment=coalesce(nullif(excluded.comment,''), clip_ratings.comment)""",
                        [(digest, *row) for row in rows])
+        if detailed:
+            humor_feedback.store(db, digest, details)
     return len(rows)
 
 
