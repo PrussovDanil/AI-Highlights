@@ -819,3 +819,32 @@ context_x из joint_selection.context_features(scene, lines, events, confident)
 исходных сцен. Сначала идут общие участники двух первых десяток, затем
 остальные по сумме мест. При равенстве сохраняется порядок исходника.
 Возвращаются индексы с нуля. Этот режим экспериментальный.
+
+### Локальная проверка порядка событий
+
+Отдельная среда Python 3.11 нужна из-за версий Transformers и tokenizers.
+Веса берутся из локального каталога. Нужны CUDA, датчики ASUS и NVIDIA,
+а также свободное место на системном диске. Профиль gentle обязателен
+для этого эксперимента. Основное ранжирование не изменяется.
+
+~~~cmd
+.venv\Scripts\python.exe -m venv workspace\video-env
+workspace\video-env\Scripts\python.exe -m pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cu126
+workspace\video-env\Scripts\python.exe -m pip install transformers==4.57.3 accelerate==1.12.0 bitsandbytes==0.48.2 numpy==2.2.6 PyYAML==6.0.3 num2words==0.5.14 av==16.0.1
+workspace\video-env\Scripts\python.exe -m pip check
+workspace\video-env\Scripts\python.exe -m app.video_motion workspace\motion10 smol models\smol500
+workspace\video-env\Scripts\python.exe -m app.video_motion workspace\motion10 qwen models\qwen2video
+~~~
+
+Входные данные готовятся локально. В inputs.json нужен список объектов
+с уникальным целочисленным id. Для каждого нужен файл <id>.rgb с 24 кадрами
+RGB24 размером 384×216 при 4 кадрах/с. В questions.json задайте по паре строк
+на ролик в той же последовательности. Первая строка описывает A, вторая B.
+Расположите более раннее событие в A для нечётных позиций списка (начиная с 1)
+и в B для чётных. Ключ меняется на противоположный при обратной подаче.
+Проверяйте обе попытки вместе. Ответы без однозначной начальной буквы
+считаются пропусками. Пояснения требуют ручной проверки.
+
+Флаг `--describe` запускает только прямой показ без вариантов и questions.json.
+Результаты и замеры пишутся рядом с входом в JSONL. Для повторного опыта
+используйте отдельную папку, чтобы сохранить прежние результаты.
