@@ -17,7 +17,7 @@ TYPES = ["подкол", "абсурд", "ослышка", "контраст", "
          "повтор", "нужен экран", "обычная речь", "неясно"]
 
 
-def dialogue(scene: dict, lines: list[dict]) -> list[str]:
+def dialogue_turns(scene: dict, lines: list[dict]) -> list[dict]:
     """Bound the prompt around the reaction, keeping the order of turns."""
     a, peak, b = scene["start"], scene["peak"], scene["end"]
     if not 0 <= a <= peak < b or not isfinite(b) or b-a > 120:
@@ -25,8 +25,12 @@ def dialogue(scene: dict, lines: list[dict]) -> list[str]:
     valid = [s for s in lines if s["role"] in VOICES and not s.get("review")
              and a <= (s["start"] + s["end"]) / 2 < b and s["text"].strip()]
     near = sorted(valid, key=lambda s: abs(s["start"] - peak))[:12]
+    return sorted(near, key=lambda s: s["start"])
+
+
+def dialogue(scene: dict, lines: list[dict]) -> list[str]:
     return [("М " if s["role"] == "microphone" else "Д ") + s["text"].strip()[:110]
-            for s in sorted(near, key=lambda s: s["start"])]
+            for s in dialogue_turns(scene, lines)]
 
 
 def _tokens(lines: list[str]) -> set[str]:
