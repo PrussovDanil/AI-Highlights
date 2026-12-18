@@ -77,12 +77,18 @@ def engine(family: str, weights: Path) -> Iterator[Callable]:
         attn_implementation="sdpa", **opts).eval()
 
     @torch.inference_mode()
-    def compute(path: Path, reverse: bool, prompt: str) -> dict:
+    def compute(path: Path | None, reverse: bool, prompt: str, limit: int = 48) -> dict:
         start = time.monotonic()
-        batch = prepare(processor, family, path.read_bytes(), reverse, prompt)
+        if path is None:
+            content = [{"type": "text", "text": prompt}]
+            text = processor.apply_chat_template([{"role": "user", "content": content}],
+                                                 tokenize=False, add_generation_prompt=True)
+            batch = processor(text=[text], return_tensors="pt")
+        else:
+            batch = prepare(processor, family, path.read_bytes(), reverse, prompt)
         batch = batch.to("cuda", dtype=torch.bfloat16)
         size = batch.input_ids.shape[1]
-        output = model.generate(**batch, do_sample=False, max_new_tokens=48)
+        output = model.generate(**batch, do_sample=False, max_new_tokens=limit)
         answer = processor.batch_decode(output[:, size:], skip_special_tokens=True)[0]
         return dict(answer=answer, choice=choice(answer), tokens=size,
                     seconds=round(time.monotonic() - start, 2),
