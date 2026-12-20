@@ -15,6 +15,7 @@ GENERAL = GameProfile("general", (), (
     "The player misses the intended target.",
     "The player is eliminated before attacking.",
 ))
+PRIMARY_GAMES = ("deadlock", "r6siege", "helldivers2")
 BUILTINS = {
     p.name: p for p in (
         GENERAL,
@@ -22,6 +23,18 @@ BUILTINS = {
             "An ability visibly displaces an opponent.",
             "An ability is fired but visibly misses the target.",
             "The player is stunned before using the ability.",
+        )),
+        GameProfile("r6siege", ("Сидж", "брич", "дрон", "дефьюзер", "роумер",
+                               "баррикада", "укрепление", "прострел", "тимкилл"), (
+            "A player is shot through a wall or barricade.",
+            "A player triggers a trap while entering a room.",
+            "A teammate is hit by friendly fire.",
+        )),
+        GameProfile("helldivers2", ("Хеллдайверс", "стратагема", "Орёл", "терминиды",
+                                   "автоматоны", "суперземля", "подкрепление", "эвакуация"), (
+            "A friendly airstrike hits a squad member.",
+            "A drop pod lands directly on a player.",
+            "An explosion throws a player through the air.",
         )),
         GameProfile("cs2", ("флешка", "смок", "дефьюз", "плент", "эвик"), (
             "A flashbang blinds the player.",
@@ -41,6 +54,11 @@ def resolve(name: str, custom: dict) -> GameProfile:
     if not isinstance(custom, dict) or not isinstance(name, str):
         raise ValueError("Проверьте game_profile и game_profiles.")
     profiles = BUILTINS.copy()
+    normalized = re.sub(r"[ _-]", "", name.lower())
+    if normalized == "rainbowsixsiege":
+        normalized = "r6siege"
+    if normalized in PRIMARY_GAMES and name not in custom:
+        name = normalized
     for key, spec in custom.items():
         if (not isinstance(key, str) or not re.fullmatch("[a-z][a-z0-9_-]{0,31}", key)
                 or key in BUILTINS or not isinstance(spec, dict) or set(spec) != {"terms", "events"}):

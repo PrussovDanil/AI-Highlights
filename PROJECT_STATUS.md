@@ -1306,3 +1306,25 @@ workspace\video-env\Scripts\python.exe -m pip check
 
 180 замеров gentle, 20 в slow, без пауз. Максимумы CPU/GPU для general
 64/56 °C, deadlock 68/57 °C. Пройдены 273 теста и обе проверки pip.
+
+## 20 декабря 2026 — основные игровые профили и проверка ситуации
+
+По запросу пользователя основные профили — deadlock, r6siege и helldivers2.
+Проверены имена и словари. Для двух новых игр на реальном видео гипотезы
+не проверены. В старых настройках по умолчанию остаётся general.
+
+~~~cmd
+workspace\video-env\Scripts\python.exe -X utf8 -m app.video_events workspace/profile20 models/qwen2video --game deadlock --two-stage
+.venv\Scripts\python.exe -m app.profile_eval workspace/profile20 --staged
+.venv\Scripts\python.exe -m unittest discover -s tests -v
+.venv\Scripts\python.exe -m pip check
+workspace\video-env\Scripts\python.exe -m pip check
+~~~
+
+На той же выборке Deadlock Qwen выдала 14 меток боя, 5 меню и 1 движения.
+Всего 34 вызова вместо 20. В группе высокого юмора число гипотез снизилось
+с 7 до 6, в низкой осталось 6. Обе ошибки на зиплайне сохранились.
+Срабатывания не измеряют точность юмора. Режим включается только флагом,
+рейтинг не меняется. Далее проверить отдельные игры по авторским примерам.
+147 замеров gentle, 13 slow, без пауз. Пики CPU 63 °C, GPU 56 °C.
+276 тестов и обе проверки pip прошли.

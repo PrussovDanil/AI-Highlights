@@ -3,8 +3,9 @@
 ### Профили игр
 
 Поле `game_profile` в config.yaml задаёт игру по умолчанию. Старые конфигурации
-используют `general`. Встроены также экспериментальные `deadlock`, `cs2`
-и `minecraft`. Для разовой смены игры добавьте `--game deadlock` к команде
+используют `general`. Основные игры — Deadlock (`deadlock`), Rainbow Six Siege
+(`r6siege`) и Helldivers 2 (`helldivers2`). Доступны также `cs2` и `minecraft`.
+Для разовой смены игры добавьте `--game deadlock` к команде
 `app.speech`. Whisper получает общие термины, затем слова игры и личный
 словарь из `--vocabulary`. Общий предел составляет 360 символов.
 `--no-game-slang` отключает подсказки. Профиль записывается в transcript.json.
@@ -37,6 +38,21 @@ workspace\video-env\Scripts\python.exe -m app.video_events workspace\motion10 mo
 Результат game-deadlock.jsonl содержит гипотезу, варианты и ответ модели.
 Повторный запуск требует новой папки. Гипотезы пока не влияют на отбор,
 общие предпочтения автора и пороги смеха остаются прежними.
+
+Параметр `--two-stage` вместе с `--game` включает экспериментальную проверку
+ситуации перед вопросом о событии. При бое или гибели игрока модель
+получает второй вопрос. При перемещении, меню, ожидании или неясном
+ответе сохраняется `checked=false`. Пропуск второго вопроса не доказывает
+отсутствие события. Результаты сохраняются отдельно в game-<профиль>-staged.jsonl.
+
+~~~cmd
+workspace\video-env\Scripts\python.exe -m app.video_events workspace\profile20 models\qwen2video --game deadlock --two-stage
+.venv\Scripts\python.exe -m app.profile_eval workspace\profile20 --staged
+~~~
+
+Для сравнения нужны результаты обоих режимов Deadlock на одних и тех же
+клипах и reference.json с группами high, low, controls. Сравнивается
+число выдвинутых гипотез по группам.
 
 Помощник для отбора смешных моментов из игровых сессий длиной 2–6 часов
 и подготовки отдельных таймлайнов в DaVinci Resolve Studio. Цель — сохранить

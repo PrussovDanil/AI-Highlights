@@ -1,5 +1,5 @@
 source_bin: footage
-game_profile: general  # general, deadlock, cs2, minecraft
+game_profile: general  # Основные игры — deadlock, r6siege, helldivers2
 
 # Номера аудиодорожек OBS, начиная с 1. Все четыре сохраняются при монтаже.
 tracks:

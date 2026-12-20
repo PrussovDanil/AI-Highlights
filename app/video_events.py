@@ -73,13 +73,33 @@ def profile_tasks(folder: Path, profile: GameProfile) -> list[tuple[int, int, st
     return tasks
 
 
+SITUATIONS = ("combat", "travel", "menu", "waiting", "death", "unknown")
+SITUATION_PROMPT = """Which situation is visible in this gameplay video?
+A. Active combat with attacks or explosions.
+B. Movement or riding a zipline without combat.
+C. Menu, item selection or results screen.
+D. Waiting without combat.
+E. A player is visibly killed.
+F. Unclear.
+Reply only with one letter A to F."""
+
+
+def situation(answer: str) -> str:
+    letter = answer.strip().upper().rstrip(".)")
+    return SITUATIONS["ABCDEF".index(letter)] if re.fullmatch("[A-F]", letter) else "unknown"
+
+
 def run(folder: Path, weights: Path, *, multiple: bool = False,
-        profile: GameProfile | None = None) -> None:
+        profile: GameProfile | None = None, two_stage: bool = False) -> None:
+    if two_stage and profile is None:
+        raise ValueError("--two-stage requires --game")
     if profile is not None:
         if multiple:
             raise ValueError("Choose one video mode")
         tasks = profile_tasks(folder, profile)
         prefix = f"game-{profile.name}"
+        if two_stage:
+            prefix += "-staged"
     else:
         rows = json.loads((folder / "events.json").read_bytes())
         tasks = jobs(rows)
@@ -97,7 +117,22 @@ def run(folder: Path, weights: Path, *, multiple: bool = False,
                     if multiple:
                         keys, text = choices[index]
                     check()
-                    result = worker(folder / f"{n}.rgb", False, text, 32)
+                    path = folder / f"{n}.rgb"
+                    if two_stage:
+                        first = worker(path, False, SITUATION_PROMPT, 8)
+                        scene = situation(first["answer"])
+                        if scene not in ("combat", "death"):
+                            row = dict(game_profile=profile.name, clip=n, situation=scene,
+                                       first=first, checked=False, hypothesis="unknown",
+                                       options=profile.events, answer=None)
+                            print(json.dumps(row), file=out, flush=True)
+                            time.sleep(4)
+                            continue
+                        time.sleep(4)
+                        check()
+                    result = worker(path, False, text, 32)
+                    if two_stage:
+                        result.update(first=first, situation=scene, checked=True)
                     result.pop("choice")
                     label = verdict(result["answer"])
                     if multiple:
@@ -126,9 +161,10 @@ if __name__ == "__main__":
     mode.add_argument("--multiple", action="store_true")
     mode.add_argument("--game", nargs="?", const="", help="Use configured game or override by ID")
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
+    parser.add_argument("--two-stage", action="store_true")
     args = parser.parse_args()
     try:
         game = None if args.game is None else load_settings(args.config, game=args.game or None).game
-        run(args.folder, args.weights, multiple=args.multiple, profile=game)
+        run(args.folder, args.weights, multiple=args.multiple, profile=game, two_stage=args.two_stage)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

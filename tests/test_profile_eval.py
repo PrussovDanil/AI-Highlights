@@ -23,3 +23,8 @@ class ProfileEvalTests(unittest.TestCase):
             summarize(self.ref, self.rows, "wrong")
         with self.assertRaises(ValueError):
             summarize(dict(self.ref, low=[2, 3]), self.rows, "test")
+
+    def test_skipped_scene_is_not_a_model_response(self):
+        self.rows[0].update(answer=None, checked=False)
+        stats = summarize(self.ref, self.rows, "test")
+        self.assertEqual(stats["low"], dict(total=1, flagged=0, invalid=0))

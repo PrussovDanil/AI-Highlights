@@ -8,7 +8,7 @@ from unittest.mock import patch
 from app.game_profiles import BUILTINS, GENERAL, resolve
 from app.settings import ConfigError, load_settings
 from app.speech import DEFAULT_HINTS, vocabulary
-from app.video_events import run
+from app.video_events import run, situation
 
 
 class GameTests(unittest.TestCase):
@@ -28,6 +28,35 @@ class GameTests(unittest.TestCase):
             self.assertEqual(load_settings(self.cfg, game=name).game, profile)
         self.assertNotIn("Лэш", vocabulary(extra=BUILTINS["cs2"].terms))
         self.assertNotIn("крипер", vocabulary(extra=BUILTINS["deadlock"].terms))
+
+    def test_primary_games(self):
+        for label, key, word in [("Helldivers 2", "helldivers2", "стратагема"),
+                                 ("Rainbow Six Siege", "r6siege", "дефьюзер"),
+                                 ("R6 Siege", "r6siege", "брич"),
+                                 ("Deadlock", "deadlock", "Лэш")]:
+            profile = load_settings(self.cfg, game=label).game
+            self.assertEqual(profile.name, key)
+            self.assertIn(word, vocabulary(extra=profile.terms))
+
+    def test_two_stage(self):
+        self.assertEqual(situation("A or B"), "unknown")
+        self.assertEqual(situation("E."), "death")
+        (self.folder / "inputs.json").write_text('[{"id": 7}, {"id": 8}]')
+        answers = iter(["B", "A", "C"])
+
+        def worker(*args):
+            return dict(answer=next(answers), choice="?")
+
+        with patch("app.video_events.monitor", return_value=nullcontext(lambda: None)), \
+                patch("app.video_events.managed", return_value=nullcontext(worker)), \
+                patch("app.video_events.time.sleep"):
+            run(self.folder, Path("unused"), profile=BUILTINS["deadlock"], two_stage=True)
+        rows = (self.folder / "game-deadlock-staged.jsonl").read_text().splitlines()
+        travel, combat = map(json.loads, rows)
+        self.assertFalse(travel["checked"])
+        self.assertIsNone(travel["answer"])
+        self.assertEqual(combat["situation"], "combat")
+        self.assertEqual(combat["answer"], "C")
 
     def test_custom_and_personal_vocabulary(self):
         self.cfg.write_text(self.old + "\ngame_profile: racing\ngame_profiles:\n"

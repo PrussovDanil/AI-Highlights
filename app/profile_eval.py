@@ -26,6 +26,8 @@ def summarize(reference: dict, rows: list[dict], profile: str) -> dict:
         if row["game_profile"] != profile or row["options"] != rows[0]["options"]:
             raise ValueError("Profile or options changed during run")
         answer = row["answer"]
+        if row.get("checked") is False and answer is None:
+            continue
         if decode(answer, [0, 1, 2]) is not None:
             flags.add(row["clip"])
         elif answer.strip().upper().rstrip(".)") != "D":
@@ -34,21 +36,22 @@ def summarize(reference: dict, rows: list[dict], profile: str) -> dict:
                        invalid=len(group & invalid)) for name, group in groups.items()}
 
 
-def compare(folder: Path) -> dict:
+def compare(folder: Path, *, staged: bool = False) -> dict:
     reference = json.loads((folder / "reference.json").read_bytes())
     results = {}
-    for profile in ("general", "deadlock"):
-        path = folder / f"game-{profile}.jsonl"
+    for name in (("deadlock", "deadlock-staged") if staged else ("general", "deadlock")):
+        path = folder / f"game-{name}.jsonl"
         rows = [json.loads(line) for line in path.read_bytes().splitlines()]
-        results[profile] = summarize(reference, rows, profile)
+        results[name] = summarize(reference, rows, name.removesuffix("-staged"))
     return results
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--staged", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.folder), indent=2))
+        print(json.dumps(compare(args.folder, staged=args.staged), indent=2))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))
