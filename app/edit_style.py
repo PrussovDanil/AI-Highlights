@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import median
 
 
-def analyze(data: dict, *, gap_seconds: float = 3.0) -> dict:
+def analyze(data: dict, *, gap_seconds: float = 3.0, include_groups: bool = False) -> dict:
     fps = float(data["fps"])
     if not math.isfinite(fps) or fps <= 0 or not 0 <= gap_seconds <= 30:
         raise ValueError("Invalid frame rate or gap")
@@ -47,12 +47,15 @@ def analyze(data: dict, *, gap_seconds: float = 3.0) -> dict:
         cuts.append((clip["end"] - clip["start"]) / fps)
         previous = clip
     lengths = [(g[-1]["end"] - g[0]["start"]) / fps for g in groups]
-    return dict(v1_seconds=(tail["end"] - data["start"]) / fps,
+    result = dict(v1_seconds=(tail["end"] - data["start"]) / fps,
                 detached=len(clips) - boundary, repeat_count=repeats,
                 repeat_seconds=repeats * (tail["end"] - tail["start"]) / fps,
                 cuts=len(cuts), cut_median=median(cuts) if cuts else None,
                 sequences=len(groups), sequence_median=median(lengths) if lengths else None,
                 lengths=lengths)
+    if include_groups:
+        result["groups"] = groups
+    return result
 
 
 if __name__ == "__main__":
