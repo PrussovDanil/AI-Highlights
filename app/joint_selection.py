@@ -23,13 +23,33 @@ def context_features(scene: dict, lines: list[dict], events: list[dict],
             float(any(s["end"] > b or s["start"]-a < .25 for s in turns))]
 
 
-def joint_order(baseline: list[float], edit: list[float], limit: int = 10) -> list[int]:
+def midranks(scores: list[float]) -> list[float]:
+    """Zero-based descending ranks. Equal scores share their mean position."""
+    if not all(map(isfinite, scores)):
+        raise ValueError("Invalid score")
+    order = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
+    result = [0.] * len(order)
+    start = 0
+    while start < len(order):
+        end = start + 1
+        while end < len(order) and scores[order[start]] == scores[order[end]]:
+            end += 1
+        for i in order[start:end]:
+            result[i] = (start + end - 1) / 2
+        start = end
+    return result
+
+
+def joint_order(baseline: list[float], edit: list[float], limit: int = 10,
+                *, legacy: bool = False) -> list[int]:
     """Promote joint top picks, then minimize rank sum. Resolve ties by source order."""
     n = len(baseline)
     if (not 1 <= limit <= n or len(edit) != n
             or not all(map(isfinite, baseline + edit))):
         raise ValueError("Invalid ranking inputs")
-    ranks = [{i: j for j, i in enumerate(sorted(range(n), key=lambda i: -scores[i]))}
-             for scores in (baseline, edit)]
-    a, b = ranks
+    if legacy:  # Reproduce frozen comparisons from before tied ranks were shared.
+        a, b = [{i: j for j, i in enumerate(sorted(range(n), key=lambda i: -scores[i]))}
+                for scores in (baseline, edit)]
+    else:
+        a, b = midranks(baseline), midranks(edit)
     return sorted(range(n), key=lambda i: (max(a[i], b[i]) >= limit, a[i]+b[i], i))

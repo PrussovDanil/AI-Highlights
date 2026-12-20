@@ -3,6 +3,8 @@ import re
 from math import isfinite
 
 from app.scoring import VOICES
+from app.joint_selection import midranks
+from app.reaction_cues import ReactionCues, reaction_cues
 
 
 def dialogue_cues(scene: dict, lines: list[dict]) -> tuple[bool, bool]:
@@ -35,14 +37,34 @@ def dialogue_cues(scene: dict, lines: list[dict]) -> tuple[bool, bool]:
 
 
 def dialogue_order(base: list[float], edit: list[float], humor: list[float],
-                   cues: list[tuple[bool, bool]]) -> list[int]:
+                   cues: list[tuple[bool, bool]], *,
+                   reactions: list[ReactionCues] | None = None) -> list[int]:
     """Keep edit and scene ranks prominent. Bound dialogue credit to 15% of pool."""
     n = len(base)
     if (not n or any(len(v) != n for v in (edit, humor, cues))
             or not all(map(isfinite, base + edit + humor))):
         raise ValueError("Invalid ranking inputs")
-    ranks = [{i: j for j, i in enumerate(sorted(range(n), key=lambda i: -scores[i]))}
-             for scores in (base, edit, humor)]
-    a, b, h = ranks
+    if reactions is not None and len(reactions) != n:
+        raise ValueError("Unaligned reactions")
+    a, b, h = map(midranks, (base, edit, humor))
+
+    def credit(i: int) -> float:
+        if any(cues[i]) or (reactions is not None and reactions[i].setback):
+            return .15*n
+        # Excitement alone is common in ordinary gameplay.
+        if reactions is not None and reactions[i].individual and h[i] < n / 3:
+            return .1*n
+        return 0.
+
     return sorted(range(n), key=lambda i: (
-        .4*a[i] + .4*b[i] + .2*h[i] - .15*n*any(cues[i]), i))
+        2*a[i] + 2*b[i] + h[i] - 5*credit(i), i))
+
+
+def rank_scenes(scenes: list[dict], turns: list[list[dict]], predictions: list[dict]) -> list[int]:
+    """Combine aligned dual_preference predictions with transcript evidence."""
+    pairs = list(zip(scenes, turns, strict=True))
+    return dialogue_order([s["score"] for s in scenes],
+                          [p["typed"]["edit"] for p in predictions],
+                          [p["typed"]["humor"] for p in predictions],
+                          [dialogue_cues(s, t) for s, t in pairs],
+                          reactions=[reaction_cues(s, t) for s, t in pairs])
