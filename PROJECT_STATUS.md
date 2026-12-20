@@ -1278,3 +1278,31 @@ workspace\video-env\Scripts\python.exe -X utf8 -m app.video_events workspace/gam
 Точность профилей не измерялась. Whisper проверен на уровне параметров
 и тестов без повторной транскрибации. Следующий шаг — независимые
 примеры для проверки вариантов, включая отсутствие всех трёх событий.
+
+## 20 декабря 2026 — сравнение профилей на других сценах
+
+20 непересекающихся шестисекундных окон с C из той же записи, без
+пересечения с предыдущей десяткой. По базе оценок автора выбраны 10 сцен
+с юмором 7–8 и 10 с юмором 1. Оценки относятся ко всей сцене.
+До запуска вручную выделены 6 контрольных окон без явного боя.
+В reference.json поля high, low и controls содержат списки ID.
+Контроли входят в общую выборку. Вопросы и варианты зависят от профиля.
+
+~~~cmd
+workspace\video-env\Scripts\python.exe -X utf8 -m app.video_events workspace/profile20 models/qwen2video --game general
+workspace\video-env\Scripts\python.exe -X utf8 -m app.video_events workspace/profile20 models/qwen2video --game deadlock
+.venv\Scripts\python.exe -m app.profile_eval workspace/profile20
+.venv\Scripts\python.exe -m unittest discover -s tests -v
+.venv\Scripts\python.exe -m pip check
+workspace\video-env\Scripts\python.exe -m pip check
+~~~
+
+Частота выбора конкретного события A–C для general составила 8/10 и 6/10,
+для deadlock 7/10 и 6/10 в высокой и низкой группах соответственно.
+Оба профиля сработали на тех же двух из шести контролей с зиплайном.
+Для 14 остальных окон нет эталонной разметки боевых действий. Точность
+их распознавания не установлена. Вклад профиля в ранжирование не включён.
+Следующий шаг — отдельно проверить перемещение и бой на другой записи.
+
+180 замеров gentle, 20 в slow, без пауз. Максимумы CPU/GPU для general
+64/56 °C, deadlock 68/57 °C. Пройдены 273 теста и обе проверки pip.
