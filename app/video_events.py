@@ -32,22 +32,55 @@ def jobs(rows: list) -> list[tuple[int, int, str]]:
     return result
 
 
-def run(folder: Path, weights: Path) -> None:
+def alternatives(rows: list) -> list[tuple[list[int], str]]:
+    """Use both clips' events and a third event, with rotating letter keys."""
+    ids = [row[0] for row in rows]
+    if len(ids) < 3 or len(set(ids)) != len(ids) or sorted(ids) != sorted(r[1] for r in rows):
+        raise ValueError("Each video must be positive and negative once")
+    result = []
+    for i, (a, b, _, _) in enumerate(rows):
+        other = next(ids[(i+j) % len(ids)] for j in range(4, 4+len(ids))
+                     if ids[(i+j) % len(ids)] not in (a, b))
+        keys = [a, b, other]
+        keys = keys[i % 3:] + keys[:i % 3]
+        lines = [f"{letter}. {rows[ids.index(n)][2]}" for letter, n in zip("ABC", keys)]
+        text = ("Watch the video. Which ONE question has a clearly visible YES answer?\n"
+                + "\n".join(lines) + "\nD. None or insufficient information."
+                "\nReply with just one letter A, B, C or D.")
+        result.append((keys, text))
+    return result
+
+
+def decode(answer: str, keys: list[int]) -> int | None:
+    match = re.fullmatch(r"\s*([ABC])[.)]?\s*", answer, re.I)
+    return keys["ABC".index(match[1].upper())] if match else None
+
+
+def run(folder: Path, weights: Path, *, multiple: bool = False) -> None:
     rows = json.loads((folder / "events.json").read_bytes())
     tasks = jobs(rows)
+    choices = alternatives(rows) if multiple else []
+    prefix = "events-multi" if multiple else "events"
 
     def observe(sample: Sample, mode: str) -> None:
-        with (folder / "events-thermal.jsonl").open("a", encoding="utf8") as log:
+        with (folder / f"{prefix}-thermal.jsonl").open("a", encoding="utf8") as log:
             print(json.dumps(dict(time=time.time(), mode=mode, **asdict(sample))), file=log)
 
-    with (folder / "events.jsonl").open("x", encoding="utf8") as out:
+    with (folder / f"{prefix}.jsonl").open("x", encoding="utf8") as out:
         with monitor("gentle", 0, before_model=True, observe=observe) as check:
             with managed(check, engine, "qwen", weights) as worker:
                 for index, n, text in tasks:
+                    if multiple:
+                        keys, text = choices[index]
                     check()
                     result = worker(folder / f"{n}.rgb", False, text, 32)
                     result.pop("choice")
                     label = verdict(result["answer"])
+                    if multiple:
+                        selected = decode(result["answer"], keys)
+                        result.update(keys=keys, selected=selected, exact=selected == n)
+                        label = ("unknown" if selected is None else
+                                 "yes" if selected == rows[index][0] else "no")
                     row = dict(event=index, clip=n, verdict=label, expected=n == rows[index][0],
                                **result)
                     print(json.dumps(row), file=out, flush=True)
@@ -59,5 +92,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("weights", type=Path)
+    parser.add_argument("--multiple", action="store_true")
     args = parser.parse_args()
-    run(args.folder, args.weights)
+    run(args.folder, args.weights, multiple=args.multiple)
