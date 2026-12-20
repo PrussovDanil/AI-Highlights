@@ -35,9 +35,12 @@ GAME_TERMS = ("ульта", "ультанул", "ультануть", "ульт�
               "стан", "застанил", "бафф", "дебафф", "респаун", "катка", "фраг")
 
 
-def vocabulary(path: Path | None = None) -> str:
+def vocabulary(path: Path | None = None, *, extra: tuple[str, ...] = ()) -> str:
     """Short decoder hints, never a find-and-replace on recognized words."""
     terms = list(GAME_TERMS)
+    for term in extra:
+        if term.casefold() not in {s.casefold() for s in terms}:
+            terms.append(term)
     if path is not None:
         if path.stat().st_size > 8192:
             raise ValueError("Слишком большой словарь")
@@ -188,6 +191,8 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
         checkpoint: Callable[[], None] = unchecked, *, hints: str | None = DEFAULT_HINTS) -> Path:
     if not 1 <= seconds <= 600:
         raise SpeechInputError("Выберите от 1 до 600 секунд.")
+    if hints == DEFAULT_HINTS and settings.game.terms:
+        hints = vocabulary(extra=settings.game.terms)
     windows = load_window(manifest, settings.tracks, start, seconds)
     if not any(len(audio) for _, audio in windows.values()):
         raise SpeechInputError("Окно за пределами обеих дорожек.")
@@ -219,6 +224,7 @@ def run(manifest: Path, start: int, seconds: int, settings: Settings, name: str,
             results[role] = _recognize(decode, role, audio, plans[role])
     data.update(
         tracks=results, model=name, model_sha256=digest, decoding=decoding(hints),
+        game_profile=settings.game.name,
         faster_whisper=version("faster-whisper"), ctranslate2=version("ctranslate2"),
         device=device, compute_type=compute_type,
         load_seconds=loaded - before, inference_seconds=time.perf_counter() - loaded,
@@ -239,15 +245,16 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--game-slang", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--vocabulary", type=Path, help="Extra gaming terms, one per line")
+    parser.add_argument("--game", help="Game profile for this recording")
     args = parser.parse_args()
     level = "INFO"
     event = Event.SPEECH_FAILED
     try:
-        settings = load_settings(args.config)
+        settings = load_settings(args.config, game=args.game)
         level = settings.log_level
         if not args.game_slang and args.vocabulary:
             parser.error("--vocabulary requires --game-slang")
-        hints = vocabulary(args.vocabulary) if args.game_slang else None
+        hints = vocabulary(args.vocabulary, extra=settings.game.terms) if args.game_slang else None
         with monitor(settings.runtime.profile, settings.runtime.gpu_index) as check:
             path = run(args.manifest, args.start, args.seconds, settings,
                        args.model or settings.runtime.model, check, hints=hints)

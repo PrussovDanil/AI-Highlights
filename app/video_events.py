@@ -7,6 +7,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from app.inference import managed
+from app.game_profiles import GameProfile, event_prompt
+from app.settings import load_settings
 from app.resources import Sample, monitor
 from app.video_motion import engine
 
@@ -56,11 +58,33 @@ def decode(answer: str, keys: list[int]) -> int | None:
     return keys["ABC".index(match[1].upper())] if match else None
 
 
-def run(folder: Path, weights: Path, *, multiple: bool = False) -> None:
-    rows = json.loads((folder / "events.json").read_bytes())
-    tasks = jobs(rows)
-    choices = alternatives(rows) if multiple else []
-    prefix = "events-multi" if multiple else "events"
+def profile_tasks(folder: Path, profile: GameProfile) -> list[tuple[int, int, str]]:
+    cases = json.loads((folder / "inputs.json").read_bytes())
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("Expected a nonempty list of clips")
+    ids = set()
+    tasks = []
+    for i, case in enumerate(cases):
+        n = case.get("id") if isinstance(case, dict) else None
+        if type(n) is not int or n in ids:
+            raise ValueError("Expected unique integer IDs")
+        ids.add(n)
+        tasks.append((i, n, event_prompt(profile)))
+    return tasks
+
+
+def run(folder: Path, weights: Path, *, multiple: bool = False,
+        profile: GameProfile | None = None) -> None:
+    if profile is not None:
+        if multiple:
+            raise ValueError("Choose one video mode")
+        tasks = profile_tasks(folder, profile)
+        prefix = f"game-{profile.name}"
+    else:
+        rows = json.loads((folder / "events.json").read_bytes())
+        tasks = jobs(rows)
+        choices = alternatives(rows) if multiple else []
+        prefix = "events-multi" if multiple else "events"
 
     def observe(sample: Sample, mode: str) -> None:
         with (folder / f"{prefix}-thermal.jsonl").open("a", encoding="utf8") as log:
@@ -81,8 +105,14 @@ def run(folder: Path, weights: Path, *, multiple: bool = False) -> None:
                         result.update(keys=keys, selected=selected, exact=selected == n)
                         label = ("unknown" if selected is None else
                                  "yes" if selected == rows[index][0] else "no")
-                    row = dict(event=index, clip=n, verdict=label, expected=n == rows[index][0],
-                               **result)
+                    if profile is not None:
+                        selected = decode(result["answer"], [0, 1, 2])
+                        label = profile.events[selected] if selected is not None else "unknown"
+                        row = dict(game_profile=profile.name, clip=n, hypothesis=label,
+                                   options=profile.events, **result)
+                    else:
+                        row = dict(event=index, clip=n, verdict=label, expected=n == rows[index][0],
+                                   **result)
                     print(json.dumps(row), file=out, flush=True)
                     print(index, n, label, flush=True)
                     time.sleep(4)
@@ -92,6 +122,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("weights", type=Path)
-    parser.add_argument("--multiple", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--multiple", action="store_true")
+    mode.add_argument("--game", nargs="?", const="", help="Use configured game or override by ID")
+    parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     args = parser.parse_args()
-    run(args.folder, args.weights, multiple=args.multiple)
+    try:
+        game = None if args.game is None else load_settings(args.config, game=args.game or None).game
+        run(args.folder, args.weights, multiple=args.multiple, profile=game)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

@@ -1,4 +1,5 @@
 source_bin: footage
+game_profile: general  # general, deadlock, cs2, minecraft
 
 # Номера аудиодорожек OBS, начиная с 1. Все четыре сохраняются при монтаже.
 tracks:

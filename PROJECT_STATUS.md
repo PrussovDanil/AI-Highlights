@@ -1255,3 +1255,26 @@ workspace\video-env\Scripts\python.exe -m pip check
 
 90 замеров gentle, 10 в slow, без пауз. Максимумы CPU 66 °C и GPU 56 °C,
 PyTorch 2567 МиБ. Прошли 267 тестов и обе проверки pip.
+
+## 20 декабря 2026 — профили игр
+
+Добавлены general по умолчанию, deadlock, cs2, minecraft и локальные
+профили YAML. Выбор вручную для конфигурации или одного запуска.
+Подсказки Whisper и варианты Qwen разделены по игре. Личная разметка,
+пороги и ранжирование общие. Автоопределение игры не реализовано.
+
+~~~cmd
+.venv\Scripts\python.exe -X utf8 -m app.check_config
+.venv\Scripts\python.exe -m unittest discover -s tests -v
+.venv\Scripts\python.exe -m pip check
+workspace\video-env\Scripts\python.exe -m pip check
+workspace\video-env\Scripts\python.exe -X utf8 -m app.video_events workspace/game-profile-smoke models/qwen2video --game deadlock
+~~~
+
+Проверены старые настройки general и конфигурация с пользовательским
+словарём. 271 тест прошёл, обе среды прошли pip check. На одном ранее
+просмотренном окне Qwen выбрала вариант промаха. Автор ранее отмечал
+серию промахов. 13 замеров gentle, максимум CPU 65 °C, GPU 44 °C.
+Точность профилей не измерялась. Whisper проверен на уровне параметров
+и тестов без повторной транскрибации. Следующий шаг — независимые
+примеры для проверки вариантов, включая отсутствие всех трёх событий.

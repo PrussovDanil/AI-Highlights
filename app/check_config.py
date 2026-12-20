@@ -21,6 +21,7 @@ def main() -> int:
         event, level = Event.CONFIG_INVALID, "ERROR"
     else:
         tracks = settings.tracks
+        print(f"Игровой профиль {settings.game.name}")
         runtime = settings.runtime
         print(f"Микрофон A{tracks.microphone}, Discord A{tracks.discord}, "
               f"игра A{tracks.game}, без анализа A{tracks.other}")

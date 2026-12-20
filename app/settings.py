@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from app.game_profiles import GENERAL, GameProfile, resolve
+
 
 class ConfigError(ValueError):
     """A configuration error safe to show without quoting the input."""
@@ -58,6 +60,7 @@ class Settings:
     log_level: str
     source_bin: str = "footage"
     laughter: Laughter = Laughter()
+    game: GameProfile = GENERAL
 
 
 class _SettingsLoader(yaml.SafeLoader):
@@ -66,13 +69,15 @@ class _SettingsLoader(yaml.SafeLoader):
         valid = (
             isinstance(node, yaml.MappingNode) and node.tag == "tag:yaml.org,2002:map"
         ) or (
+            isinstance(node, yaml.SequenceNode) and node.tag == "tag:yaml.org,2002:seq"
+        ) or (
             isinstance(node, yaml.ScalarNode)
             and node.tag in (
                 "tag:yaml.org,2002:str", "tag:yaml.org,2002:int", "tag:yaml.org,2002:float"
             )
         )
         if not valid:
-            raise ConfigError("Допустимы только разделы YAML, строки и числа.")
+            raise ConfigError("Допустимы только разделы YAML, списки, строки и числа.")
         if node.tag == "tag:yaml.org,2002:int" and not re.fullmatch(r"0|[1-9][0-9]*", node.value):
             raise ConfigError("Используйте десятичные числа без знака и ведущих нулей.")
         if node.tag == "tag:yaml.org,2002:float" and not re.fullmatch(
@@ -133,7 +138,7 @@ def _runtime(data: object) -> Runtime:
     return Runtime(**runtime)
 
 
-def load_settings(path: Path) -> Settings:
+def load_settings(path: Path, *, game: str | None = None) -> Settings:
     """Read a complete local config without loading models or probing GPU devices."""
     try:
         text = path.read_text(encoding="utf-8-sig")
@@ -146,7 +151,13 @@ def load_settings(path: Path) -> Settings:
     except (yaml.YAMLError, ValueError, IndexError, OverflowError, RecursionError):
         raise ConfigError("Некорректный YAML в файле настроек.") from None
 
+    profile = GENERAL
     if isinstance(data, dict):
+        selected = data.pop("game_profile", "general")
+        try:
+            profile = resolve(selected if game is None else game, data.pop("game_profiles", {}))
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
         data.setdefault("source_bin", "footage")
         data.setdefault("laughter", asdict(Laughter()))
     root = _section(data, "корня YAML", {"tracks", "runtime", "logging", "source_bin", "laughter"})
@@ -163,4 +174,4 @@ def load_settings(path: Path) -> Settings:
     level = _section(root["logging"], "logging", {"level"})["level"]
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
         raise ConfigError("Проверьте уровень logging.level.")
-    return Settings(tracks, runtime, level, source_bin, laughter)
+    return Settings(tracks, runtime, level, source_bin, laughter, profile)
