@@ -26,13 +26,15 @@ function update(){
  for(const c of cards){
   const id=c.dataset.id, h=chosen(c,'humor'), m=chosen(c,'edit'), t=chosen(c,'types'), k=chosen(c,'context');
   const note=c.querySelector('textarea').value;
-  state[id]={humor:h,edit:m,types:t,context:k,note};
-  const active=h.length||m.length||t.length||k.length||note.trim();
+  const potential=chosen(c,'potential');
+  state[id]={humor:h,edit:m,types:t,context:k,potential,note};
+  const active=h.length||m.length||t.length||k.length||potential.length||note.trim();
   c.classList.toggle('done',Boolean(active));
   c.querySelector('.hint').textContent=t.map(x=>x+' — '+definitions[x]).join(' ');
   if(!active)continue;
   rows.push(id+'. '+c.dataset.time+' · юмор '+(h[0]||'–')+' · монтаж '+(m[0]||'–')+
    ' · тип '+(t.join(', ')||'–')+' · контекст '+(k[0]||'–')+
+   (potential.length?' · Можно обыграть при монтаже '+potential[0]:'')+
    (note.trim()?' — '+note.trim().replace(/\s+/gu,' '):''));
  }
  answer.value=rows.length?heading+'\n'+rows.join('\n'):'';
@@ -107,6 +109,8 @@ def write_page(selection: Path, ids: list[int], target: Path) -> None:
                       f'<video controls playsinline preload="none" src="../{escape(src)}"></video>',
                       _buttons("humor", "Насколько смешно? 1 — совсем нет, 10 — до слёз", scale),
                       _buttons("edit", "Взять в монтаж? 1 — пропущу, 10 — точно беру", scale),
+                      _buttons("potential", "Можно обыграть при монтаже", ["Да", "Нет"]),
+                      '<small>Например, добавить повтор, зум или звук. Если сомневаешься, пропусти. Повторное нажатие снимает отметку.</small>',
                       _buttons("types", "Что здесь смешного?", list(TYPES)),
                       '<p class="hint" aria-live="polite"></p>',
                       _buttons("context", "Хватает ли контекста?", list(CONTEXT)),

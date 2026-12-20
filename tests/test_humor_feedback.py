@@ -10,6 +10,35 @@ from app.ratings import save
 
 
 class HumorFeedbackTests(unittest.TestCase):
+    def test_optional_editing_potential(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp)/"test.db"
+            legacy = HEADER+"\n"+self.row
+            marked = legacy.replace(" — Это", " · Можно обыграть при монтаже Да — Это")
+            save(db, self.selection, legacy)
+            with closing(sqlite3.connect(db)) as con:
+                query = "SELECT position,potential FROM clip_potential"
+                self.assertEqual(con.execute(query).fetchall(), [])
+                save(db, self.selection, marked)
+                save(db, self.selection, legacy)
+                self.assertEqual(con.execute(query).fetchall(), [(2, 1)])
+                save(db, self.selection, marked.replace(" Да —", " Нет —"))
+                self.assertEqual(con.execute(query).fetchall(), [(2, 0)])
+                self.assertEqual(con.execute("SELECT score,comment FROM clip_ratings").fetchone(),
+                                 (5, "Это отсылка"))
+                with self.assertRaises(ValueError):
+                    save(db, self.selection, marked.replace(" Да —", " Иногда —"))
+
+    def test_potential_only(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp)/"test.db"
+            text = (HEADER+"\n1. 00:00:01.000 — 00:00:02.000 · юмор – · монтаж –"
+                    " · тип – · контекст – · Можно обыграть при монтаже Нет")
+            save(db, self.selection, text)
+            with closing(sqlite3.connect(db)) as con:
+                self.assertEqual(con.execute("SELECT potential FROM clip_potential").fetchone(), (0,))
+                self.assertIsNone(con.execute("SELECT score FROM clip_ratings").fetchone()[0])
+
     selection = b'[{"start":1,"end":2},{"start":3,"end":4}]'
     row = ("2. 00:00:03.000 — 00:00:04.000 · юмор 8 · монтаж 5 · тип Подкол, "
            "Игра слов · контекст Начать раньше — Это отсылка")
@@ -59,3 +88,5 @@ class HumorFeedbackTests(unittest.TestCase):
             html = page.read_text("utf8")
             self.assertIn('src="../02.mp4"', html)
             self.assertIn('data-id="2"', html)
+            self.assertIn('data-key="potential"', html)
+            self.assertIn('Можно обыграть при монтаже', html)

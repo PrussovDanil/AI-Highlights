@@ -24,7 +24,8 @@ TYPES = {
 CONTEXT = ("Достаточно", "Начать раньше", "Продлить", "С обеих сторон", "Нужна предыстория")
 SCORE = r"([1-9]|10|–)"
 PATTERN = re.compile(r"(\d+)\. (.+?) · юмор " + SCORE + r" · монтаж " + SCORE
-                     + r" · тип ([^·]+?) · контекст ([^·]+?)(?: — (.+))?")
+                     + r" · тип ([^·]+?) · контекст ([^·]+?)"
+                     + r"(?: · Можно обыграть при монтаже (Да|Нет))?(?: — (.+))?")
 
 
 def parse(groups: list[dict], text: str) -> list[tuple]:
@@ -36,7 +37,7 @@ def parse(groups: list[dict], text: str) -> list[tuple]:
         match = PATTERN.fullmatch(line.strip())
         if not match:
             raise ValueError("Invalid feedback row")
-        pos, stamp, humor, edit, tags, context, note = match.groups()
+        pos, stamp, humor, edit, tags, context, potential, note = match.groups()
         i = int(pos)
         if i in seen or not 1 <= i <= len(groups):
             raise ValueError("Unknown or repeated position")
@@ -49,9 +50,11 @@ def parse(groups: list[dict], text: str) -> list[tuple]:
                 or ("Без шутки" in labels and len(labels) > 1)
                 or context not in (*CONTEXT, "–")):
             raise ValueError("Invalid labels")
-        rows.append((i, round(a*1000), round(b*1000), None if edit == "–" else int(edit),
-                     note or "", None if humor == "–" else int(humor), labels,
-                     None if context == "–" else context))
+        row = (i, round(a*1000), round(b*1000), None if edit == "–" else int(edit),
+               note or "", None if humor == "–" else int(humor), labels,
+               None if context == "–" else context)
+        # Preserve the eight-field format of archived reviews.
+        rows.append(row if potential is None else (*row, potential == "Да"))
     return rows
 
 
@@ -62,7 +65,16 @@ def store(db: sqlite3.Connection, digest: str, rows: list[tuple]) -> None:
     db.execute("""CREATE TABLE IF NOT EXISTS clip_types (
       selection_sha256 TEXT, position INTEGER, category TEXT,
       PRIMARY KEY(selection_sha256,position,category))""")
-    for i, _, _, _, _, humor, labels, context in rows:
+    db.execute("""CREATE TABLE IF NOT EXISTS clip_potential (
+      selection_sha256 TEXT NOT NULL, position INTEGER NOT NULL,
+      potential INTEGER NOT NULL CHECK(potential IN (0,1)),
+      PRIMARY KEY(selection_sha256,position))""")
+    for row in rows:
+        i, _, _, _, _, humor, labels, context = row[:8]
+        if len(row) == 9:
+            db.execute("""INSERT INTO clip_potential VALUES (?,?,?)
+                ON CONFLICT(selection_sha256,position) DO UPDATE SET potential=excluded.potential""",
+                       (digest, i, row[8]))
         db.execute("""INSERT INTO clip_details VALUES (?,?,?,?)
             ON CONFLICT(selection_sha256,position) DO UPDATE SET
             humor=coalesce(excluded.humor,humor), context=coalesce(excluded.context,context)""",
