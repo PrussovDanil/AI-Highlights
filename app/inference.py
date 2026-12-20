@@ -12,7 +12,7 @@ from multiprocessing.connection import Connection
 from typing import Any, Callable, Iterator
 
 from app.events import Event, write_event
-from app.resources import Guard, ResourceError
+from app.resources import MAX_AGE, Guard, ResourceError
 
 
 class _Basic(ctypes.Structure):
@@ -74,7 +74,7 @@ class Worker:
     def _watch(self, generation: int) -> None:
         while not self.done.is_set():
             with self.guard.lock:
-                self.fault = bool(self.guard.error or time.monotonic() - self.guard.updated > 8)
+                self.fault = bool(self.guard.error or time.monotonic() - self.guard.updated > MAX_AGE)
                 if self.fault or self.guard.generation != generation:
                     self.interrupted.set()
                     self.release()

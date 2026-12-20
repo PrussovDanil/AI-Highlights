@@ -24,6 +24,13 @@ class ResourceError(RuntimeError):
     pass
 
 
+class SensorError(ResourceError):
+    def __init__(self, source: Event, cause: Exception):
+        self.source = source
+        device = "ASUS" if source == Event.SENSOR_CPU else "NVIDIA"
+        super().__init__(f"Сбой чтения {device} ({type(cause).__name__}).")
+
+
 def unchecked() -> None:
     """No pacing for direct library calls and the standard profile."""
 
@@ -66,10 +73,17 @@ def sample(index: int) -> Sample:
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
         temp, usage, free = map(int, gpu.stdout.split(b","))
-        return Sample(cpu_temperature(), temp, usage, free, memory_status().available // MIB,
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise SensorError(Event.SENSOR_GPU, exc) from None
+    try:
+        cpu = cpu_temperature()
+    except OSError as exc:
+        raise SensorError(Event.SENSOR_CPU, exc) from None
+    try:
+        return Sample(cpu, temp, usage, free, memory_status().available // MIB,
                       shutil.disk_usage(Path.cwd()).free // MIB)
-    except (AttributeError, ValueError, OSError, subprocess.SubprocessError):
-        raise ResourceError("Не удалось прочитать датчики ASUS или NVIDIA.") from None
+    except (AttributeError, ValueError, OSError):
+        raise ResourceError("Не удалось проверить память или диск.") from None
 
 
 def emergency(s: Sample) -> bool:
@@ -77,6 +91,8 @@ def emergency(s: Sample) -> bool:
 
 
 CPU_SLOW_C = 70
+SENSOR_BACKOFF = (.25, .5)
+MAX_AGE = 8
 
 
 def state(s: Sample, paused: bool = False) -> str:
@@ -106,9 +122,30 @@ class Guard:
         self.max_cpu = self.max_gpu = self.samples = 0
         self.generation = 0
 
+    def _read_fresh(self) -> Sample:
+        """Block new work during retries. Never extend the previous sample's lifetime."""
+        deadline = (self.updated if self.samples else time.monotonic()) + MAX_AGE
+        for attempt in range(len(SENSOR_BACKOFF) + 1):
+            try:
+                reading = self.read()
+            except SensorError as exc:
+                with self.lock:
+                    self.mode = "pause"
+                    self.lock.notify_all()
+                write_event(exc.source)
+                if attempt == len(SENSOR_BACKOFF) or time.monotonic() >= deadline:
+                    raise
+                if self.stop.wait(SENSOR_BACKOFF[attempt]) or time.monotonic() >= deadline:
+                    raise
+                continue
+            if time.monotonic() >= deadline:
+                raise ResourceError("Нет свежих показаний датчиков.")
+            return reading
+        raise AssertionError("Unreachable")
+
     def poll(self, *, before_model: bool = False) -> None:
         try:
-            reading = self.read()
+            reading = self._read_fresh()
             cooling = before_model and reading.cpu_c > CPU_SLOW_C
             mode = state(reading, self.mode == "pause" or cooling)
             with self.lock:
@@ -150,7 +187,7 @@ class Guard:
             while True:
                 if self.error:
                     raise self.error
-                if time.monotonic() - self.updated > 8:
+                if time.monotonic() - self.updated > MAX_AGE:
                     raise ResourceError("Нет свежих показаний датчиков.")
                 delay = duration * (1.5 if self.mode == "slow" else 0.7)
                 remaining = now + delay - time.monotonic()
@@ -176,7 +213,7 @@ def monitor(profile: str, index: int, *,
         yield guard
         if guard.error:
             raise guard.error
-        if time.monotonic() - guard.updated > 8:
+        if time.monotonic() - guard.updated > MAX_AGE:
             raise ResourceError("Нет свежих показаний датчиков.")
     except ResourceError:
         write_event(Event.RESOURCE_STOP)

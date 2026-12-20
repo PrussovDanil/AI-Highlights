@@ -11,6 +11,8 @@ from pathlib import Path
 class Event(Enum):
     RESOURCE_INTERRUPT = (logging.WARNING, "resource.interrupt")
     RESOURCE_RETRY = (logging.INFO, "resource.retry")
+    SENSOR_GPU = (logging.WARNING, "sensor.nvidia.read_failed")
+    SENSOR_CPU = (logging.WARNING, "sensor.asus.read_failed")
     RESOURCE_PAUSE = (logging.WARNING, "resource.pause")
     RESOURCE_RESUME = (logging.INFO, "resource.resume")
     RESOURCE_SLOW = (logging.INFO, "resource.slow")

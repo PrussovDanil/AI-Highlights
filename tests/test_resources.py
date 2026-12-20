@@ -1,6 +1,9 @@
 import unittest
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from app.events import Event
+from app.resources import SensorError
 
 from app.resources import Guard, ResourceError, Sample, monitor, sample, state
 from app.settings import ConfigError, _runtime
@@ -9,6 +12,82 @@ COOL = Sample(44, 40, 3, 6000, 4000, 50000)
 
 
 class ResourceTests(unittest.TestCase):
+    @patch("app.resources.write_event")
+    @patch("app.resources.sample")
+    def test_start_after_two_transient_errors(self, read, log):
+        read.side_effect = [SensorError(Event.SENSOR_GPU, TimeoutError()),
+                            SensorError(Event.SENSOR_CPU, OSError()), COOL]
+        with monitor("gentle", 0) as guard:
+            self.assertEqual(guard.samples, 1)
+            self.assertEqual(guard.mode, "ready")
+        self.assertEqual(read.call_count, 3)
+        log.assert_any_call(Event.SENSOR_GPU)
+        log.assert_any_call(Event.SENSOR_CPU)
+
+    def test_late_success_cannot_refresh_stale_sample(self):
+        guard = Guard(lambda: COOL)
+        with patch("app.resources.time.monotonic", side_effect=[1, 10]):
+            guard.poll()
+        self.assertEqual(guard.samples, 0)
+        with self.assertRaises(ResourceError):
+            guard.checkpoint()
+
+    @patch("app.resources.write_event")
+    def test_recovery_waits_for_cooling(self, log):
+        error = SensorError(Event.SENSOR_CPU, OSError())
+        guard = Guard(Mock(side_effect=[COOL, error, replace(COOL, cpu_c=69), COOL]))
+        guard.poll()
+        updated = guard.updated
+
+        def waiting(delay):
+            self.assertEqual(guard.mode, "pause")
+            self.assertEqual(guard.updated, updated)
+            self.assertEqual(guard.samples, 1)
+            return False
+
+        with patch.object(guard.stop, "wait", side_effect=waiting):
+            guard.poll()
+        self.assertEqual(guard.mode, "pause")
+        guard.poll()
+        self.assertEqual(guard.mode, "ready")
+        self.assertIsNone(guard.error)
+        log.assert_any_call(Event.SENSOR_CPU)
+
+    @patch("app.resources.write_event")
+    def test_retry_budget_and_expiry(self, log):
+        error = SensorError(Event.SENSOR_GPU, TimeoutError())
+        guard = Guard(Mock(side_effect=error))
+        with patch.object(guard.stop, "wait", return_value=False):
+            guard.poll()
+        self.assertEqual(guard.read.call_count, 3)
+        with self.assertRaises(SensorError):
+            guard.checkpoint()
+        guard = Guard(Mock(side_effect=[COOL, error, COOL]))
+        guard.poll()
+        guard.updated -= 9
+        guard.poll()
+        self.assertEqual(guard.read.call_count, 2)
+        self.assertEqual(guard.samples, 1)
+        self.assertIsNotNone(guard.error)
+
+    @patch("app.resources.subprocess.run")
+    def test_sources(self, run):
+        run.return_value.stdout = b"42, 0, 3000"
+        with patch("app.resources.cpu_temperature", side_effect=OSError()):
+            with self.assertRaisesRegex(SensorError, "ASUS"):
+                sample(0)
+        run.return_value.stdout = b"N/A, 0, 3000"
+        with self.assertRaisesRegex(SensorError, "NVIDIA"):
+            sample(0)
+
+    @patch("app.resources.write_event")
+    def test_hot_recovery_still_interrupts(self, log):
+        guard = Guard(Mock(side_effect=[SensorError(Event.SENSOR_GPU, OSError()),
+                                        replace(COOL, gpu_c=75)]))
+        with patch.object(guard.stop, "wait", return_value=False):
+            guard.poll()
+        self.assertEqual((guard.mode, guard.generation), ("pause", 1))
+
     @patch("app.resources.write_event")
     def test_pre_model_cooling_only_at_start(self, log):
         readings = iter(replace(COOL, cpu_c=c) for c in (71, 69, 68, 71, 70))
