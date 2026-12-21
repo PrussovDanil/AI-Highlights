@@ -50,11 +50,45 @@ def observe(path: Path, worker: Callable, checkpoint: Callable) -> list[str]:
     return answers
 
 
-def attach(cause: dict, answers: list[str], start: float) -> dict:
+_LOSS = re.compile(r"\b(?:меня (?:убил\w*|добил\w*|размотал\w*|снес\w*)|"
+                   r"я (?:умер\w*|сдох\w*)|фраг\w* (?:укра\w*|забра\w*))\b", re.I)
+
+
+def _comment(lines: list[dict], at: float, onset: float) -> float | None:
+    """A spoken reference to a loss is supporting context, not a causal label."""
+    for s in sorted(lines, key=lambda x: x["start"]):
+        if (s["role"] not in ("microphone", "discord") or s.get("review")
+                or not at <= s["start"] < s["end"] or s["start"] > onset+6):
+            continue
+        text = s["text"]
+        if s["end"] > onset+6:
+            text = " ".join(w["word"].strip() for w in s.get("words", [])
+                            if s["start"] <= w["start"] < w["end"] <= onset+6
+                            and w.get("probability", 1) >= .5)
+        if _LOSS.search(text.replace("ё", "е")):
+            return s["start"]
+    return None
+
+
+def attach(cause: dict, answers: list[str], start: float, *,
+           game: str = "general", rgb: bytes | None = None,
+           lines: list[dict] | None = None) -> dict:
     if len(answers) != 2 or any(a not in EVENTS for a in answers):
         raise ValueError("Invalid observations")
     if not 0 <= start <= cause["onset"] < start+FRAMES/FPS:
         raise ValueError("Laugh outside visual window")
     event = answers[0] if answers[0] == answers[1] else "unknown"
-    return dict(cause, visual=dict(start=start, end=start+FRAMES/FPS, event=event,
-                                   votes=answers, cause_confirmed=False))
+    visual = dict(start=start, end=start+FRAMES/FPS, event=event,
+                  votes=answers, cause_confirmed=False)
+    if game == "deadlock" and rgb is not None:
+        from app.deadlock_hud import respawn
+
+        panel = respawn(rgb, start, cause["onset"])
+        visual["respawn"] = panel
+        visual["death_candidate"] = panel["state"] == "before"
+        visual["corroborated"] = visual["death_candidate"] and event == "death"
+        if visual["death_candidate"]:
+            visual["lead_seconds"] = round(cause["onset"]-panel["at"], 3)
+            visual["within_one_frame"] = visual["lead_seconds"] <= 1/FPS
+            visual["comment_at"] = _comment(lines or [], panel["at"], cause["onset"])
+    return dict(cause, visual=visual)
