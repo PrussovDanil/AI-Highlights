@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from typing import Callable
 
 from app.inference import managed
+from app.deadlock_sequences import sequence
 from app.resources import monitor
 from app.video_motion import engine, FRAMES, FPS
 from app.visual_cause import attach, extract, observe, window
@@ -51,6 +52,8 @@ def analyze(source: Path, scenes: list[dict], output: Path, game: str,
                     if hud or reference is not None:
                         check()
                         enrich(result["evidence"]["visual"], sample(source, start), onset, reference)
+                    if game == "deadlock":
+                        result["sequence"] = sequence(result["evidence"], scene.get("segments", []))
                 print(json.dumps(result, ensure_ascii=False, allow_nan=False), file=stream, flush=True)
 
 
