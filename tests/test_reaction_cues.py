@@ -36,6 +36,23 @@ class RankingTest(unittest.TestCase):
         self.assertFalse(reaction_cues(self.scene, [line, dict(line, role="discord")]).individual)
         self.assertFalse(reaction_cues(self.scene, [dict(line, text="Ой блин")]).individual)
 
+    def test_review_size_and_deferred_order(self):
+        from app.dialogue_rank import review_batch
+
+        def batch(scores, **options):
+            pred = [dict(typed=dict(edit=e, humor=10)) for e in scores]
+            return review_batch([self.scene]*len(scores), [[]]*len(scores), pred, **options)
+
+        self.assertEqual(batch([]), ([], []))
+        self.assertEqual(batch([2, 4]), ([], [1, 0]))
+        self.assertEqual(batch([4.749, 4.75, 9]), ([2, 1], [0]))
+        self.assertEqual(batch([6]*22), (list(range(20)), [20, 21]))
+        self.assertEqual(batch([6, 8], limit=1), ([1], [0]))
+        with self.assertRaises(ValueError):
+            batch([6], limit=21)
+        with self.assertRaises(ValueError):
+            batch([6], minimum=float("nan"))
+
     def test_edit_before_humor_before_reactions(self):
         scenes = [dict(self.scene, score=s) for s in (99, 2, 1)]
         predictions = [dict(typed=dict(edit=e, humor=h))

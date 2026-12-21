@@ -71,3 +71,28 @@ def rank_scenes(scenes: list[dict], turns: list[list[dict]], predictions: list[d
                           [dialogue_cues(s, t) for s, t in pairs],
                           reactions=[reaction_cues(s, t) for s, t in pairs])
     return sorted(ties, key=lambda i: (-edit[i], -humor[i]))
+
+
+def review_batch(scenes: list[dict], turns: list[list[dict]], predictions: list[dict],
+                 *, minimum: float = 4.75, limit: int = 20) -> tuple[list[int], list[int]]:
+    """Return the first review batch and all deferred indices in ranked order.
+
+    A prediction controls review workload only. Never assign an author's rating.
+    """
+    if type(limit) is not int or not 1 <= limit <= 20 or not 1 <= minimum <= 10:
+        raise ValueError("Invalid review threshold or batch size")
+    if not scenes and not turns and not predictions:
+        return [], []
+    order = rank_scenes(scenes, turns, predictions)
+    n = sum(predictions[i]["typed"]["edit"] >= minimum for i in order[:limit])
+    return order[:n], order[n:]
+
+
+def select_review(model: dict, rows: list[dict]) -> tuple[list[int], list[int]]:
+    """Use the trained dual model on candidate feature rows before blind shuffling."""
+    from app.dual_preference import predict
+
+    if not rows:
+        return [], []
+    return review_batch([r["scene"] for r in rows], [r["turns"] for r in rows],
+                        predict(model, rows))
