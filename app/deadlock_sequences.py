@@ -39,9 +39,11 @@ def _links(s: dict, steps: list[dict], visual: dict, onset: float) -> list[dict]
     return links
 
 
-def sequence(evidence: dict, lines: list[dict]) -> dict | None:
+def sequence(evidence: dict, lines: list[dict], *, lookback: float = LOOKBACK) -> dict | None:
     visual = evidence["visual"]
     onset = evidence["onset"]
+    if not isfinite(lookback) or lookback <= 0:
+        raise ValueError("Expected a positive finite lookback")
     if not isfinite(onset) or not 0 <= visual["start"] <= onset < visual["end"]:
         raise ValueError("Reaction outside HUD window")
     events = []
@@ -57,7 +59,7 @@ def sequence(evidence: dict, lines: list[dict]) -> dict | None:
     steps: list[dict] = []
     for item in sorted(events, key=lambda e: e["at"]):
         at = item["at"]
-        if not max(visual["start"], onset-LOOKBACK) <= at < onset:
+        if not max(visual["start"], onset-lookback) <= at < onset:
             continue
         if not steps or round(at-steps[-1]["at"], 6) >= 1/FPS:
             steps.append(dict(at=at, events=[]))
