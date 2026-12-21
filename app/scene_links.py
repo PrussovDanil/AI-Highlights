@@ -6,6 +6,45 @@ from app.laugh_context import MAX_SCENE, _useful, _words, priority_key
 from app.scoring import VOICES, _time
 
 MAX_GAP = 8
+
+
+def restore_setups(selected: list[dict], candidates: list[dict], *,
+                   blocked: tuple[tuple[float, float], ...] = ()) -> list[dict]:
+    """Recover a lead-in from overlapping ASR windows after ranking one recording."""
+    result = []
+    for scene in selected:
+        a, b = scene["start"], scene["end"]
+        if not 0 <= a < b or not isfinite(b) or b-a > MAX_SCENE:
+            raise ValueError("Invalid scene bounds")
+        opening = [s for s in scene["lines"] if s["role"] in VOICES and _useful(s)
+                   and a <= s["start"] < a+5 and s["end"] <= b]
+        best = a
+        prefix = []
+        for other in candidates:
+            left = other["start"]
+            if (scene.get("source") != other.get("source")
+                    or not max(0, a-25, b-MAX_SCENE) <= left < best
+                    or not a-6 <= other["peak"] < a < other["end"]
+                    or not other.get("trusted_laugh")
+                    or any(x < a and y > left for x, y in blocked)
+                    or any(s["start"] < a and s["end"] > left for s in selected)):
+                continue
+            prior = [s for s in other["lines"] if s["role"] in VOICES and _useful(s)
+                     and left <= s["start"] < s["end"] <= a]
+            if any(_RESET.search(s["text"].strip()) for s in prior + opening):
+                continue
+            if any(x["start"] <= left+5 and x["end"] <= other["peak"]
+                   and x["text"].casefold() != y["text"].casefold()
+                   and len(_words(x) & _words(y)) >= 2 for x in prior for y in opening):
+                best = left
+                prefix = [s for s in other["lines"] if left <= s["start"] < s["end"] <= a]
+        if best < a:
+            result.append(dict(scene, start=best, original_start=a,
+                               lines=sorted(prefix + scene["lines"], key=lambda s: s["start"])))
+        else:
+            result.append(scene)
+    return result
+
 _RESET = re.compile(r"^(?:другая тема|кстати|новый раунд|ладно забыли|забей)\b", re.I)
 
 

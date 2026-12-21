@@ -96,3 +96,13 @@ def select_review(model: dict, rows: list[dict]) -> tuple[list[int], list[int]]:
         return [], []
     return review_batch([r["scene"] for r in rows], [r["turns"] for r in rows],
                         predict(model, rows))
+
+
+def review_scenes(model: dict, rows: list[dict], candidates: list[dict], *,
+                  blocked: tuple[tuple[float, float], ...] = ()) -> tuple[list[dict], list[int]]:
+    """Rank non-overlapping rows, then recover setup from the full candidate pool."""
+    from app.scene_links import restore_setups
+
+    chosen, deferred = select_review(model, rows)
+    selected = [dict(rows[i]["scene"], lines=rows[i]["turns"], row_index=i) for i in chosen]
+    return restore_setups(selected, candidates, blocked=blocked), deferred

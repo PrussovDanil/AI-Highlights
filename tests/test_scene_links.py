@@ -13,6 +13,25 @@ class SceneLinksTest(unittest.TestCase):
             dict(start=35, end=38, text="Ого!", role="discord"),
         ]
 
+    def test_recover_setup_after_ranking(self):
+        from app.scene_links import restore_setups
+        first = dict(start=18, end=21, role="discord", text="Мостик справа занят")
+        reply = dict(start=38, end=43, role="microphone", text="Мостик справа освободился")
+        prior = dict(self.a, start=16, peak=34, end=44, trusted_laugh=True, lines=[first])
+        scene = dict(self.b, lines=[reply])
+        restored, = restore_setups([scene], [prior])
+        self.assertEqual((restored["start"], restored["original_start"]), (16, 37))
+        self.assertEqual(restored["lines"], [first, reply])
+        self.assertEqual(scene["lines"], [reply])
+        self.assertEqual(restore_setups([scene], [prior], blocked=((20, 22),)), [scene])
+        self.assertEqual(restore_setups([self.a, scene], [prior]), [self.a, scene])
+        for change in (dict(source="b"), dict(peak=25), dict(trusted_laugh=False),
+                       dict(lines=[dict(first, review=True)]),
+                       dict(lines=[dict(first, text="Мостик свободен")])):
+            self.assertEqual(restore_setups([scene], [dict(prior, **change)]), [scene])
+        long = dict(scene, end=137)
+        self.assertEqual(restore_setups([long], [prior]), [long])
+
     def test_bridge(self):
         scene, = join_related([self.b, self.a], self.lines[::-1] + self.lines)
         self.assertEqual(scene["lines"], self.lines)
