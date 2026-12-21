@@ -46,10 +46,7 @@ class RankingTest(unittest.TestCase):
         self.assertEqual(batch([]), ([], []))
         self.assertEqual(batch([2, 4]), ([], [1, 0]))
         self.assertEqual(batch([4.749, 4.75, 9]), ([2, 1], [0]))
-        self.assertEqual(batch([6]*22), (list(range(20)), [20, 21]))
-        self.assertEqual(batch([6, 8], limit=1), ([1], [0]))
-        with self.assertRaises(ValueError):
-            batch([6], limit=21)
+        self.assertEqual(batch([6]*43+[1]), (list(range(43)), [43]))
         with self.assertRaises(ValueError):
             batch([6], minimum=float("nan"))
 

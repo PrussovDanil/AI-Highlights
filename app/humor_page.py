@@ -81,11 +81,34 @@ def _buttons(key: str, title: str, values: list[str]) -> str:
             f'aria-label="{title}">{buttons}</div>')
 
 
+PAGE_SIZE = 20
+
+
+def write_pages(selection: Path, ids: list[int], target: Path) -> list[Path]:
+    """Paginate an already ordered selection, retaining original rating IDs."""
+    groups = json.loads(selection.read_bytes())
+    if (not isinstance(ids, list) or not ids
+            or any(type(i) is not int or not 1 <= i <= len(groups) for i in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError("Invalid positions")
+    pages = [target if not i else target.with_name(f"{target.stem}-{i//PAGE_SIZE+1:02}.html")
+             for i in range(0, len(ids), PAGE_SIZE)]
+    if any(p.exists() for p in pages):
+        raise FileExistsError("Review page exists")
+    for i in ids:
+        video = selection.parent / f"{i:02}.mp4"
+        if not video.is_file():
+            raise FileNotFoundError(video)
+    for j, page in enumerate(pages):
+        write_page(selection, ids[j*PAGE_SIZE:(j+1)*PAGE_SIZE], page)
+    return pages
+
+
 def write_page(selection: Path, ids: list[int], target: Path) -> None:
     """Videos are siblings of selection. Keep the same IDs for ratings.save."""
     raw = selection.read_bytes()
     groups = json.loads(raw)
-    if (not 1 <= len(ids) <= 20 or len(set(ids)) != len(ids)
+    if (not 1 <= len(ids) <= PAGE_SIZE or len(set(ids)) != len(ids)
             or any(type(i) is not int or not 1 <= i <= len(groups) for i in ids)):
         raise ValueError("Invalid selection")
     pages = [_HEAD.split("<strong>AI HIGHLIGHTS")[0].replace("</style>", STYLE+"</style>"),
@@ -136,7 +159,8 @@ def main() -> None:
         ids = json.loads(args.mapping.read_bytes())["positions"]
         if args.output.exists() or args.output.suffix.lower() != ".html":
             parser.error("Укажите новый файл HTML.")
-        write_page(args.selection, ids, args.output)
+        for page in write_pages(args.selection, ids, args.output):
+            print(page)
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         parser.error("Проверьте подборку, номера, видео и путь к странице.")
 

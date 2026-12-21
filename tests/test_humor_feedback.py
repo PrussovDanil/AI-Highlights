@@ -86,6 +86,26 @@ class HumorFeedbackTests(unittest.TestCase):
             with closing(sqlite3.connect(db)) as con:
                 self.assertFalse(profile(con))
 
+    def test_paginate_all_qualifying_scenes(self):
+        from app.humor_page import write_pages
+        import json
+        with TemporaryDirectory() as tmp:
+            selection = Path(tmp)/"picks.json"
+            selection.write_text(json.dumps([dict(start=i, end=i+1) for i in range(43)]))
+            page = Path(tmp)/"review"/"review.html"
+            ids = list(range(43, 0, -1))
+            for i in ids:
+                (Path(tmp)/f"{i:02}.mp4").touch()
+            with self.assertRaises(ValueError):
+                write_pages(selection, ids+[43], page)
+            pages = write_pages(selection, ids, page)
+            html = [p.read_text("utf8") for p in pages]
+            self.assertEqual([s.count("<video ") for s in html], [20, 20, 3])
+            for j, i in enumerate(ids):
+                self.assertIn(f'data-id="{i}"', html[j//20])
+            with self.assertRaises(FileExistsError):
+                write_pages(selection, ids, page)
+
     def test_selection(self):
         with TemporaryDirectory() as tmp:
             selection = Path(tmp)/"picks.json"

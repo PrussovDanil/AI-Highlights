@@ -74,17 +74,17 @@ def rank_scenes(scenes: list[dict], turns: list[list[dict]], predictions: list[d
 
 
 def review_batch(scenes: list[dict], turns: list[list[dict]], predictions: list[dict],
-                 *, minimum: float = 4.75, limit: int = 20) -> tuple[list[int], list[int]]:
-    """Return the first review batch and all deferred indices in ranked order.
+                 *, minimum: float = 4.75) -> tuple[list[int], list[int]]:
+    """Return all qualifying and deferred indices, independent of page size.
 
     A prediction controls review workload only. Never assign an author's rating.
     """
-    if type(limit) is not int or not 1 <= limit <= 20 or not 1 <= minimum <= 10:
-        raise ValueError("Invalid review threshold or batch size")
+    if not 1 <= minimum <= 10:
+        raise ValueError("Invalid review threshold")
     if not scenes and not turns and not predictions:
         return [], []
     order = rank_scenes(scenes, turns, predictions)
-    n = sum(predictions[i]["typed"]["edit"] >= minimum for i in order[:limit])
+    n = sum(predictions[i]["typed"]["edit"] >= minimum for i in order)
     return order[:n], order[n:]
 
 
