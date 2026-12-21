@@ -74,6 +74,8 @@ def observations(rgb: bytes, start: float, onset: float, lines: list[dict]) -> d
         at = start+i/FPS
         cues = [s for s in reports if s["kind"] == "kill_report"
                 and at-1 <= s["start"] <= at+5]
-        kills.append(dict(event="enemy_kill_candidate", at=at, lead_seconds=round(onset-at, 3),
+        row = counts[i] if counts[i] == counts[i-1]+1 else None
+        kills.append(dict(event="enemy_kill_candidate", at=at, feed_row=row,
+                          lead_seconds=round(onset-at, 3),
                           before_laugh=at < onset, player_credit="unknown", cues=cues))
     return dict(team_kills=kills, speech_reports=reports)
