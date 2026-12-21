@@ -61,10 +61,13 @@ def dialogue_order(base: list[float], edit: list[float], humor: list[float],
 
 
 def rank_scenes(scenes: list[dict], turns: list[list[dict]], predictions: list[dict]) -> list[int]:
-    """Combine aligned dual_preference predictions with transcript evidence."""
+    """Rank by predicted edit value, then humor, then dialogue and reactions."""
     pairs = list(zip(scenes, turns, strict=True))
-    return dialogue_order([s["score"] for s in scenes],
-                          [p["typed"]["edit"] for p in predictions],
-                          [p["typed"]["humor"] for p in predictions],
+    edit = [p["typed"]["edit"] for p in predictions]
+    humor = [p["typed"]["humor"] for p in predictions]
+    if any(not 1 <= v <= 10 for v in edit + humor):
+        raise ValueError("Predictions must be between 1 and 10")
+    ties = dialogue_order([s["score"] for s in scenes], edit, humor,
                           [dialogue_cues(s, t) for s, t in pairs],
                           reactions=[reaction_cues(s, t) for s, t in pairs])
+    return sorted(ties, key=lambda i: (-edit[i], -humor[i]))

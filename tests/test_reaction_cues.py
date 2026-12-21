@@ -36,6 +36,15 @@ class RankingTest(unittest.TestCase):
         self.assertFalse(reaction_cues(self.scene, [line, dict(line, role="discord")]).individual)
         self.assertFalse(reaction_cues(self.scene, [dict(line, text="Ой блин")]).individual)
 
+    def test_edit_before_humor_before_reactions(self):
+        scenes = [dict(self.scene, score=s) for s in (99, 2, 1)]
+        predictions = [dict(typed=dict(edit=e, humor=h))
+                       for e, h in [(5, 10), (5.01, 1), (5.01, 2)]]
+        self.assertEqual(rank_scenes(scenes, [[], [], []], predictions), [2, 1, 0])
+        predictions[0]["typed"]["edit"] = float("nan")
+        with self.assertRaises(ValueError):
+            rank_scenes(scenes, [[], [], []], predictions)
+
     def test_integration(self):
         pred = dict(typed=dict(edit=5, humor=6))
         line = dict(start=12, end=15, role="discord", text="Я хотел укрыться и промахнулся")
