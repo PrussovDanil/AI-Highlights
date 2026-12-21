@@ -15,6 +15,7 @@ from app.audio import RATE
 from app.events import Event, write_event
 from app.moments import extra_scenes, join_wordplay
 from app.scene_links import join_related
+from app.recording_context import PARTIES, PURPOSES, moment_clock, recording_context
 from app.shortlist import DEFAULT_GAP, decisions, shortlist
 from app.scene_review import write_review, write_shortlist
 from app.scoring import ALGORITHM_VERSION, VOICES, select_scenes
@@ -78,8 +79,10 @@ def check_reports(speech, sounds, digest, limits):
 
 def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], settings: Settings,
         scene_feedback: list[Path] | None = None, gap: float = DEFAULT_GAP,
-        whole_window: bool = False):
+        whole_window: bool = False, *, purpose: str | None = None,
+        party: str | None = None, clock: str | None = None):
     video, digest = read(manifest)
+    context = recording_context(video, purpose=purpose, party=party, clock=clock)
     speech, speech_hash = read(transcript)
     sounds, sounds_hash = read(events)
     limits = settings.laughter
@@ -124,13 +127,15 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
                     key=priority_key)
     additional = [s for s in scenes if s["kind"] in ("speech", "dialogue")]
     for scene in scenes:
+        scene["local_peak"] = moment_clock(context, scene["peak"])
         def overlaps(row):
             return row["start"] < scene["end"] and row["end"] > scene["start"]
 
         scene["segments"] = list(filter(overlaps, segments))
         if any(map(overlaps, gaps)):
             scene["doubts"].append("Возможен пропуск речи в расшифровке.")
-    report = dict(algorithm=ALGORITHM_VERSION, manifest_sha256=digest, transcript_sha256=speech_hash,
+    report = dict(recording_context=context, algorithm=ALGORITHM_VERSION,
+                  manifest_sha256=digest, transcript_sha256=speech_hash,
                   events_sha256=sounds_hash, start=start, end=end, laughter=asdict(limits),
                   feedback=dict(matched=matched, supplied=len(labels)), scenes=scenes)
     if scene_feedback:
@@ -159,6 +164,9 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument("--feedback", type=Path, action="append", default=[])
     parser.add_argument("--scene-feedback", type=Path, action="append", default=[])
+    parser.add_argument("--purpose", choices=PURPOSES)
+    parser.add_argument("--party", choices=PARTIES)
+    parser.add_argument("--local-start", metavar="HH:MM:SS")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--merge-gap", type=float, default=DEFAULT_GAP,
                       help="Сохранять паузы между выбранными сценами до указанного числа секунд")
@@ -171,7 +179,8 @@ def main():
         settings = load_settings(args.config)
         level = settings.log_level
         print(run(args.manifest, args.transcript, args.events, args.feedback, settings,
-                  args.scene_feedback, args.merge_gap, args.whole_window))
+                  args.scene_feedback, args.merge_gap, args.whole_window,
+                  purpose=args.purpose, party=args.party, clock=args.local_start))
         event = Event.HIGHLIGHTS_READY
     except (ConfigError, SpeechInputError, ReportError) as exc:
         print(exc, file=sys.stderr)

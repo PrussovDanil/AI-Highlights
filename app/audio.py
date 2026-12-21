@@ -14,6 +14,7 @@ from typing import Any
 
 from app.events import Event, write_event
 from app.probe import ProbeError, probe
+from app.recording_context import obs_clock
 from app.settings import ConfigError, Settings, load_settings
 
 RATE = 16000
@@ -169,6 +170,7 @@ def extract(source: dict[str, Any], seconds: int, threads: int, verify: bool = F
         reason = str(exc) if isinstance(exc, AudioError) else "Проверьте FFmpeg и доступ к файлам."
         raise AudioError(f"Не завершено ({folder.name}). {reason}") from None
     manifest = {
+        "local_start": obs_clock(str(source["path"])),
         "uid": source["uid"], "video": video, "sample_rate": RATE, "channels": 1,
         "format": "pcm_s16le", "tracks": results,
     }
