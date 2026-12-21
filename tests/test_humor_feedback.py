@@ -18,16 +18,26 @@ class HumorFeedbackTests(unittest.TestCase):
             save(db, self.selection, legacy)
             with closing(sqlite3.connect(db)) as con:
                 query = "SELECT position,potential FROM clip_potential"
-                self.assertEqual(con.execute(query).fetchall(), [])
+                self.assertEqual(con.execute("SELECT tier FROM edit_tiers").fetchone(), ("reserve",))
                 save(db, self.selection, marked)
                 save(db, self.selection, legacy)
                 self.assertEqual(con.execute(query).fetchall(), [(2, 1)])
                 save(db, self.selection, marked.replace(" Да —", " Нет —"))
                 self.assertEqual(con.execute(query).fetchall(), [(2, 0)])
+                self.assertEqual(con.execute("SELECT tier FROM edit_tiers").fetchone(), ("reserve",))
                 self.assertEqual(con.execute("SELECT score,comment FROM clip_ratings").fetchone(),
                                  (5, "Это отсылка"))
                 with self.assertRaises(ValueError):
                     save(db, self.selection, marked.replace(" Да —", " Иногда —"))
+
+    def test_edit_tiers_follow_changes(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp)/"test.db"
+            for value, expected in [("–", None), ("4", "skip"), ("5", "reserve"),
+                                    ("6", "main"), ("10", "main"), ("1", "skip")]:
+                save(db, self.selection, HEADER+"\n"+self.row.replace("монтаж 5", "монтаж "+value))
+                with closing(sqlite3.connect(db)) as con:
+                    self.assertEqual(con.execute("SELECT tier FROM edit_tiers").fetchone(), (expected,))
 
     def test_potential_only(self):
         with TemporaryDirectory() as tmp:
@@ -88,5 +98,7 @@ class HumorFeedbackTests(unittest.TestCase):
             html = page.read_text("utf8")
             self.assertIn('src="../02.mp4"', html)
             self.assertIn('data-id="2"', html)
-            self.assertIn('data-key="potential"', html)
-            self.assertIn('Можно обыграть при монтаже', html)
+            self.assertNotIn('data-key="potential"', html)
+            self.assertNotIn('Можно обыграть при монтаже', html)
+            self.assertIn('Творческий резерв', html)
+            self.assertIn('Основная подборка', html)

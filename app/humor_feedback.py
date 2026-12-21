@@ -58,6 +58,16 @@ def parse(groups: list[dict], text: str) -> list[tuple]:
     return rows
 
 
+def ensure_edit_tiers(db: sqlite3.Connection) -> None:
+    """Derive current buckets from explicit edit ratings, including earlier reviews."""
+    db.execute("""CREATE VIEW IF NOT EXISTS edit_tiers AS
+        SELECT selection_sha256, position, start_ms, end_ms, humor, score AS edit,
+               CASE WHEN score BETWEEN 6 AND 10 THEN 'main'
+                    WHEN score = 5 THEN 'reserve'
+                    WHEN score BETWEEN 1 AND 4 THEN 'skip' END AS tier
+        FROM clip_ratings JOIN clip_details USING(selection_sha256, position)""")
+
+
 def store(db: sqlite3.Connection, digest: str, rows: list[tuple]) -> None:
     db.execute("""CREATE TABLE IF NOT EXISTS clip_details (
       selection_sha256 TEXT, position INTEGER, humor INTEGER CHECK(humor BETWEEN 1 AND 10),
@@ -65,7 +75,10 @@ def store(db: sqlite3.Connection, digest: str, rows: list[tuple]) -> None:
     db.execute("""CREATE TABLE IF NOT EXISTS clip_types (
       selection_sha256 TEXT, position INTEGER, category TEXT,
       PRIMARY KEY(selection_sha256,position,category))""")
-    db.execute("""CREATE TABLE IF NOT EXISTS clip_potential (
+    ensure_edit_tiers(db)
+    # Retain explicit answers only when importing an archived form.
+    if any(len(row) == 9 for row in rows):
+        db.execute("""CREATE TABLE IF NOT EXISTS clip_potential (
       selection_sha256 TEXT NOT NULL, position INTEGER NOT NULL,
       potential INTEGER NOT NULL CHECK(potential IN (0,1)),
       PRIMARY KEY(selection_sha256,position))""")
@@ -115,8 +128,12 @@ def main() -> None:
                 print("Пока нет авторских меток юмора.")
                 return
             stats = profile(db)
+            counts = db.execute("""SELECT count(CASE WHEN score >= 6 THEN 1 END),
+                count(CASE WHEN score = 5 THEN 1 END) FROM clip_ratings
+                JOIN clip_details USING(selection_sha256,position)""").fetchone()
     except sqlite3.Error:
         parser.error("Не удалось прочитать базу оценок.")
+    print(f"Основная подборка — {counts[0]} · Творческий резерв — {counts[1]}")
     if not stats:
         print("Пока нет авторских меток юмора.")
     for category, row in sorted(stats.items()):

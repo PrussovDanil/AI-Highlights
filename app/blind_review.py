@@ -46,4 +46,6 @@ def compare(key: list[dict], reviews: list[dict]) -> dict:
             if any(type(s) is not int or not 1 <= s <= 10 for s in scores):
                 raise ValueError("Missing or invalid rating")
             result[name][field] = dict(average=mean(scores), hits=sum(s >= 6 for s in scores))
+            if field == "edit":
+                result[name][field]["reserve"] = scores.count(5)
     return result

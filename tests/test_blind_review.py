@@ -12,10 +12,12 @@ class BlindTests(unittest.TestCase):
         self.assertEqual(key, draw(self.scenes, scores, 1))
         self.assertEqual({r["index"] for r in key}, set(range(10)) | set(range(20, 30)))
         self.assertNotEqual([r["index"] for r in key], sorted(r["index"] for r in key))
-        reviews = [dict(r, edit=7 if r["index"] < 10 else 1, humor=4) for r in key]
+        reviews = [dict(r, edit=7 if r["index"] < 10 else 5, humor=4) for r in key]
         result = compare(key, reviews)
         self.assertEqual(result["baseline"]["edit"]["hits"], 10)
         self.assertEqual(result["personal"]["edit"]["hits"], 0)
+        self.assertEqual(result["personal"]["edit"]["reserve"], 10)
+        self.assertNotIn("reserve", result["personal"]["humor"])
         with self.assertRaises(ValueError):
             compare(key, reviews[::-1])
 
