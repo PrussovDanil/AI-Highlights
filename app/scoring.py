@@ -2,9 +2,10 @@
 
 from math import isfinite
 
+from app.laugh_cause import infer
 from app.laugh_context import MAX_SCENE, dialogue_bridge, linked_waves, priority_key, story_tail, trace
 
-ALGORITHM_VERSION = "local-v6.3"
+ALGORITHM_VERSION = "local-v6.4"
 VOICES = {"microphone", "discord"}
 REACTIONS = {"shout", "gasp", "groan"}
 GAME_CONTEXT = {"gunfire", "footsteps", "alarm", "beep"}
@@ -165,7 +166,15 @@ def _scene(group: list[dict], speech: list[dict], reactions: list[dict], game: l
     for boundary, label in ((begin, "начала"), (finish, "конца")):
         if boundary in (left, right) or any(r["start"] < boundary < r["end"] for r in included):
             doubts.append(f"{_time(boundary)} — проверьте границу {label} сцены.")
-    context_link.update(first=max(first, begin), last=min(last, finish))
+    cause = infer([s for s in included if begin <= s["start"] and s["end"] <= finish],
+                  group, context_link)
+    if cause["speech"] is not None:
+        reasons.append(f"{_time(cause['speech'])} — возможная причина смеха: ответ в диалоге.")
+    for field in ("game_hint", "explanation"):
+        if cause[field] is not None:
+            label = "пояснение после смеха" if field == "explanation" else "реплика до смеха"
+            doubts.append(f"{_time(cause[field])} — {label} об игре. Проверьте событие по видео.")
+    context_link.update(first=max(first, begin), last=min(last, finish), cause=cause)
     return dict(start=begin, end=finish, peak=peak["peak"], score=min(100, score),
                 trusted_laugh=strength >= 2, laugh_context=[context_link],
                 reasons=reasons, doubts=doubts)
