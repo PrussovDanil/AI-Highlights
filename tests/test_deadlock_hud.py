@@ -20,6 +20,41 @@ def frames(indices, full=False):
 
 
 class RespawnTest(unittest.TestCase):
+    def test_health_then_death_and_laugh(self):
+        raw = bytearray(frames(range(17, 24)))
+        for i in range(8, 16):
+            for y in range(42):
+                x = 84+y//3
+                pos = ((i*HEIGHT+138+y)*WIDTH+x)*3
+                width = 13 if y == 0 else 2
+                raw[pos:pos+width*3] = bytes([200, 60, 30])*width
+        lines = [dict(role="discord", start=1, end=1.8, text="Беги!"),
+                 dict(role="microphone", start=4.6, end=14, text="Меня убили"),
+                 dict(role="game", start=1, end=2, text="Отходи"),
+                 dict(role="discord", start=1, end=2, text="Отходи", review=["timing"])]
+        v = attach(dict(onset=4.5), ["unknown"]*2, 0, game="deadlock",
+                   rgb=bytes(raw), lines=lines)["visual"]
+        health, death = v["event_links"]
+        self.assertEqual((health["event"], health["at"]), ("low_health", 2))
+        self.assertEqual([c["relation"] for c in health["cues"]], ["warning"])
+        self.assertEqual(death["event"], "death")
+        self.assertTrue(death["within_one_frame"])
+        self.assertTrue(death["cues"][-1]["extended"])
+        self.assertIsNone(v["comment_at"])
+        self.assertFalse(v["cause_confirmed"])
+
+    def test_timing_uncertainty(self):
+        lines = [dict(role="discord", start=1, end=4, text="Уходи"),
+                 dict(role="microphone", start=12, end=13, text="Я умер")]
+        for i in (0, 12, 20):
+            v = attach(dict(onset=4), ["unknown"]*2, 0, game="deadlock",
+                       rgb=frames(range(i, 24)), lines=lines)["visual"]
+            if i == 12:
+                self.assertEqual([c["relation"] for c in v["event_links"][0]["cues"]],
+                                 ["overlap"])
+            else:
+                self.assertEqual(v["event_links"], [])
+
     def test_source_times_and_exclusive_output(self):
         scenes = [dict(start=100, end=end, laugh_context=[dict(cause=dict(onset=105))])
                   for end in (105.5, 110)]

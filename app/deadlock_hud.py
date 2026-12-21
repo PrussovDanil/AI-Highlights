@@ -1,5 +1,6 @@
 """Experimental respawn panel timing for the standard 16:9 Deadlock HUD."""
 from math import isfinite
+from typing import Callable
 
 from app.video_motion import FPS, FRAMES, HEIGHT, WIDTH
 
@@ -17,14 +18,42 @@ def _panel(frame: memoryview) -> bool:
     return border < 25
 
 
+def _critical(frame: memoryview) -> bool:
+    # Slanted red left rail, red cap and contrasting interior. Allow HUD bob.
+    def red(x: int, y: int) -> bool:
+        i = (y*WIDTH+x)*3
+        r, g, b = frame[i:i+3]
+        return r > 125 and max(g, b) < r*.55
+
+    for dx in range(-6, 5):
+        if sum(red(84+dx+y//3+k, 138+y)
+               for y in range(3, 42, 3) for k in (0, 1)) < 16:
+            continue
+        if sum(red(84+dx+y//3+6, 138+y) for y in range(4, 40, 3)) > 5:
+            continue
+        if any(sum(red(x+dx, y) for x in range(86, 97)) >= 7
+               for y in range(123, 142)):
+            return True
+    return False
+
+
+def low_health(rgb: bytes, start: float, onset: float) -> dict:
+    return _transition(rgb, start, onset, _critical)
+
+
 def respawn(rgb: bytes, start: float, onset: float) -> dict:
-    """Date a panel by its first frame, using two later frames to reject flashes."""
+    return _transition(rgb, start, onset, _panel)
+
+
+def _transition(rgb: bytes, start: float, onset: float,
+                detector: Callable[[memoryview], bool]) -> dict:
+    """Date a HUD signal by its first frame, rejecting brief flashes."""
     stride = HEIGHT*WIDTH*3
     if (len(rgb) != FRAMES*stride or not isfinite(start) or not isfinite(onset)
             or not 0 <= start <= onset < start+FRAMES/FPS):
         raise ValueError("Invalid video or laugh timing")
     data = memoryview(rgb)
-    flags = [_panel(data[i*stride:(i+1)*stride]) for i in range(FRAMES)]
+    flags = [detector(data[i*stride:(i+1)*stride]) for i in range(FRAMES)]
     for i in range(FRAMES-2):
         if all(flags[i:i+3]):
             # Require two clear frames before the panel appears. A timer already

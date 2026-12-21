@@ -70,6 +70,44 @@ def _comment(lines: list[dict], at: float, onset: float) -> float | None:
     return None
 
 
+_CUE = re.compile(r"\b(?:мало (?:хп|здоровья)|лоу хп|ваншот|отходи|отступай|"
+                  r"беги|иди домой|помоги|спаси|ухожу|уходи|съебаю|капкан|ловушка)\b", re.I)
+_MISTAKE = re.compile(r"\b(?:ошибся|ошиблась|зря я|опрометчив\w*|надо было уходить)\b")
+
+
+def _links(events: dict, lines: list[dict], onset: float) -> list[dict]:
+    """Keep segment-level evidence distinct from timed word matches."""
+    links = []
+    for name, event in events.items():
+        if event["state"] != "before":
+            continue
+        at = event["at"]
+        cues = []
+        for s in sorted(lines, key=lambda x: x["start"]):
+            a, b = s["start"], s["end"]
+            if (s.get("review") or s["role"] not in ("microphone", "discord")
+                    or not at-5 <= a < b <= onset+16 or b-a > 15):
+                continue
+            text = s["text"].lower().replace("ё", "е")
+            if a < at < b and (_CUE.search(text) or _MISTAKE.search(text) or _LOSS.search(text)):
+                relation = "overlap"
+            elif b <= at and _CUE.search(text):
+                relation = "warning"
+            elif b <= at and _MISTAKE.search(text):
+                relation = "mistake_context"
+            elif a >= at and a <= onset+6 and name == "death" and _LOSS.search(text):
+                relation = "loss_comment"
+            elif name == "low_health" and at <= a <= onset+3 and _CUE.search(text):
+                relation = "danger_comment"
+            else:
+                continue
+            cues.append(dict(role=s["role"], start=a, end=b, relation=relation,
+                             extended=b > onset+6))
+        links.append(dict(event=name, at=at, onset=onset, lead_seconds=round(onset-at, 3),
+                          within_one_frame=round(onset-at, 3) <= 1/FPS, cues=cues))
+    return sorted(links, key=lambda link: link["at"])
+
+
 def attach(cause: dict, answers: list[str], start: float, *,
            game: str = "general", rgb: bytes | None = None,
            lines: list[dict] | None = None) -> dict:
@@ -81,10 +119,14 @@ def attach(cause: dict, answers: list[str], start: float, *,
     visual = dict(start=start, end=start+FRAMES/FPS, event=event,
                   votes=answers, cause_confirmed=False)
     if game == "deadlock" and rgb is not None:
-        from app.deadlock_hud import respawn
+        from app.deadlock_hud import low_health, respawn
 
         panel = respawn(rgb, start, cause["onset"])
         visual["respawn"] = panel
+        health = low_health(rgb, start, cause["onset"])
+        visual["low_health"] = health
+        visual["event_links"] = _links({"low_health": health, "death": panel},
+                                       lines or [], cause["onset"])
         visual["death_candidate"] = panel["state"] == "before"
         visual["corroborated"] = visual["death_candidate"] and event == "death"
         if visual["death_candidate"]:
