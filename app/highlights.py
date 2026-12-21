@@ -14,6 +14,7 @@ from app.laugh_context import priority_key
 from app.audio import RATE
 from app.events import Event, write_event
 from app.moments import extra_scenes, join_wordplay
+from app.scene_links import join_related
 from app.shortlist import DEFAULT_GAP, decisions, shortlist
 from app.scene_review import write_review, write_shortlist
 from app.scoring import ALGORITHM_VERSION, VOICES, select_scenes
@@ -119,7 +120,8 @@ def run(manifest: Path, transcript: Path, events: Path, feedback: list[Path], se
     for scene in scenes:
         scene["kind"] = "laughter"
     additional = extra_scenes(segments, sounds["events"], scenes, start, end)
-    scenes = sorted(join_wordplay(scenes + additional, segments), key=priority_key)
+    scenes = sorted(join_related(join_wordplay(scenes + additional, segments), segments),
+                    key=priority_key)
     additional = [s for s in scenes if s["kind"] in ("speech", "dialogue")]
     for scene in scenes:
         def overlaps(row):
