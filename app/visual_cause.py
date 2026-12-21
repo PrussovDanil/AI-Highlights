@@ -120,11 +120,13 @@ def attach(cause: dict, answers: list[str], start: float, *,
                   votes=answers, cause_confirmed=False)
     if game == "deadlock" and rgb is not None:
         from app.deadlock_hud import low_health, respawn
+        from app.deadlock_events import observations
 
         panel = respawn(rgb, start, cause["onset"])
         visual["respawn"] = panel
         health = low_health(rgb, start, cause["onset"])
         visual["low_health"] = health
+        visual.update(observations(rgb, start, cause["onset"], lines or []))
         visual["event_links"] = _links({"low_health": health, "death": panel},
                                        lines or [], cause["onset"])
         visual["death_candidate"] = panel["state"] == "before"
