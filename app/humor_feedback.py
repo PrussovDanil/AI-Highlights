@@ -22,10 +22,14 @@ TYPES = {
     "Без шутки": "Сцена может пригодиться для монтажа, даже если не смешно.",
 }
 CONTEXT = ("Достаточно", "Начать раньше", "Продлить", "С обеих сторон", "Нужна предыстория")
+CAUSES = ("Реплика", "Игровое событие", "Игра и реплика", "Оговорка или ослышка",
+          "Интонация или реакция", "Чужой смех", "История", "Локальный мем",
+          "Другое", "Неясно", "Смеха нет")
 SCORE = r"([1-9]|10|–)"
 PATTERN = re.compile(r"(\d+)\. (.+?) · юмор " + SCORE + r" · монтаж " + SCORE
                      + r" · тип ([^·]+?) · контекст ([^·]+?)"
-                     + r"(?: · Можно обыграть при монтаже (Да|Нет))?(?: — (.+))?")
+                     + r"(?: · Можно обыграть при монтаже (Да|Нет))?"
+                     + r"(?: · причина ([^·]+?))?(?: — (.+))?")
 
 
 def parse(groups: list[dict], text: str) -> list[tuple]:
@@ -37,7 +41,9 @@ def parse(groups: list[dict], text: str) -> list[tuple]:
         match = PATTERN.fullmatch(line.strip())
         if not match:
             raise ValueError("Invalid feedback row")
-        pos, stamp, humor, edit, tags, context, potential, note = match.groups()
+        pos, stamp, humor, edit, tags, context, potential, cause, note = match.groups()
+        if cause is not None and cause not in CAUSES:
+            raise ValueError("Invalid laughter cause")
         i = int(pos)
         if i in seen or not 1 <= i <= len(groups):
             raise ValueError("Unknown or repeated position")
@@ -54,7 +60,10 @@ def parse(groups: list[dict], text: str) -> list[tuple]:
                note or "", None if humor == "–" else int(humor), labels,
                None if context == "–" else context)
         # Preserve the eight-field format of archived reviews.
-        rows.append(row if potential is None else (*row, potential == "Да"))
+        if cause is not None:
+            rows.append((*row, None if potential is None else potential == "Да", cause))
+        else:
+            rows.append(row if potential is None else (*row, potential == "Да"))
     return rows
 
 
@@ -77,14 +86,21 @@ def store(db: sqlite3.Connection, digest: str, rows: list[tuple]) -> None:
       PRIMARY KEY(selection_sha256,position,category))""")
     ensure_edit_tiers(db)
     # Retain explicit answers only when importing an archived form.
-    if any(len(row) == 9 for row in rows):
+    db.execute("""CREATE TABLE IF NOT EXISTS clip_laugh_causes (
+        selection_sha256 TEXT NOT NULL, position INTEGER NOT NULL, cause TEXT NOT NULL,
+        PRIMARY KEY(selection_sha256,position))""")
+    if any(len(row) >= 9 and row[8] is not None for row in rows):
         db.execute("""CREATE TABLE IF NOT EXISTS clip_potential (
       selection_sha256 TEXT NOT NULL, position INTEGER NOT NULL,
       potential INTEGER NOT NULL CHECK(potential IN (0,1)),
       PRIMARY KEY(selection_sha256,position))""")
     for row in rows:
         i, _, _, _, _, humor, labels, context = row[:8]
-        if len(row) == 9:
+        if len(row) == 10:
+            db.execute("""INSERT INTO clip_laugh_causes VALUES (?,?,?)
+                ON CONFLICT(selection_sha256,position) DO UPDATE SET cause=excluded.cause""",
+                       (digest, i, row[9]))
+        if len(row) >= 9 and row[8] is not None:
             db.execute("""INSERT INTO clip_potential VALUES (?,?,?)
                 ON CONFLICT(selection_sha256,position) DO UPDATE SET potential=excluded.potential""",
                        (digest, i, row[8]))

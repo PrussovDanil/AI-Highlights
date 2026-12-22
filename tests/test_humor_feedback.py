@@ -10,6 +10,37 @@ from app.ratings import save
 
 
 class HumorFeedbackTests(unittest.TestCase):
+    def test_cause_only_preserves_previous_ratings(self):
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp)/"test.db"
+            save(db, self.selection, HEADER+"\n"+self.row)
+            blank = (HEADER+"\n2. 00:00:03.000 — 00:00:04.000 · юмор – · монтаж –"
+                     " · тип – · контекст –")
+            for cause in ("Неясно", "Смеха нет", "Игра и реплика"):
+                save(db, self.selection, blank+" · причина "+cause)
+            save(db, self.selection, blank)
+            with self.assertRaises(ValueError):
+                save(db, self.selection, blank+" · причина Ошибка")
+            with closing(sqlite3.connect(db)) as con:
+                self.assertEqual(con.execute("SELECT cause FROM clip_laugh_causes").fetchall(),
+                                 [("Игра и реплика",)])
+                self.assertEqual(con.execute("SELECT humor,edit FROM edit_tiers").fetchone(), (8, 5))
+                self.assertEqual(con.execute("SELECT count(*) FROM clip_types").fetchone(), (2,))
+
+    def test_cause_page(self):
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp)/"picks.json"
+            (p.parent/"01.mp4").touch()
+            page = p.parent/"form"/"review.html"
+            p.write_bytes(b'[{"start":10,"end":20,"onset":18}]')
+            write_page(p, [1], page, focus_cause=True)
+            html = page.read_text("utf8")
+            self.assertIn('data-seek="3.000"', html)
+            self.assertIn('data-key="cause"', html)
+            p.write_bytes(b'[{"start":10,"end":20,"onset":20}]')
+            with self.assertRaises(ValueError):
+                write_page(p, [1], page, focus_cause=True)
+
     def test_optional_editing_potential(self):
         with TemporaryDirectory() as tmp:
             db = Path(tmp)/"test.db"
