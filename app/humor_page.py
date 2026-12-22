@@ -15,6 +15,11 @@ dd{margin:0 0 9px;color:#bed0df}#save{font-size:13px}label{margin-top:14px}
 .jump{margin:0 0 14px}.extra{margin-top:16px}.extra h3{margin-top:12px}
 .cause-title{font-size:18px;color:#eef4fb}.tags button{cursor:pointer;min-height:44px}
 nav progress{max-width:25%}nav{gap:6px}
+.voice{border-top:1px solid #365062;padding-top:12px;margin-top:10px}
+.voice audio{width:100%;margin-top:8px}.voice button,#bundle{margin:4px 5px 4px 0;min-height:44px}
+.voice button[aria-pressed=true]{background:#ffc49e;color:#142230}
+.voice small,#bundleStatus{display:block;overflow-wrap:anywhere;margin:6px 0}
+.voice [hidden]{display:none}
 @media(min-width:680px){.choices{grid-template-columns:repeat(10,1fr)}}
 @media(max-width:520px){body{padding:10px}article{padding:12px}nav{font-size:14px}}
 """
@@ -167,13 +172,23 @@ def write_page(selection: Path, ids: list[int], target: Path, *, focus_cause: bo
                       '<p class="hint" aria-live="polite"></p>',
                       _buttons("context", "Хватает ли контекста?", list(CONTEXT)),
                       '</details>' if focus_cause else '',
-                      '<label>Пояснение<textarea rows="2" placeholder="Например, это отсылка к прошлому раунду"></textarea></label></article>'])
+                      '<label>Пояснение<textarea rows="2" placeholder="Например, это отсылка к прошлому раунду"></textarea></label>',
+                      '<div class="voice"><strong>Голосовое пояснение</strong>'
+                      '<small>Что было раньше и почему вы засмеялись? До 10 минут и 16 МБ на клип.</small>'
+                      '<button class="record">Записать голос</button><button class="attach">Выбрать аудио</button>'
+                      '<input type="file" accept="audio/*" hidden><button class="remove" hidden>Удалить запись</button>'
+                      '<audio hidden controls preload="metadata"></audio><small role="status"></small></div></article>'])
     key = hashlib.sha256(raw + str(ids).encode()).hexdigest()
     pages.extend(['<section id="summary"><h2>Оценки для чата</h2>'
                   '<textarea id="answer" aria-label="Оценки" readonly rows="6"></textarea>'
                   '<button id="copy">Скопировать оценки</button><span id="notice" role="status"></span>'
+                  '<p>Копирование переносит только текст. Чтобы передать голос, скачай файл и прикрепи его в чат. '
+                  'Записи остаются в браузере до удаления или очистки его данных.</p>'
+                  '<button id="bundle" disabled>Скачать оценки и голос</button><small id="bundleStatus" role="status"></small>'
                   '</section><script>', f'const key="humor-{key}",heading={json.dumps(HEADER)},'
-                  f'focusCause={json.dumps(focus_cause)},definitions={json.dumps(TYPES)};', SCRIPT, '</script></body></html>'])
+                  f'selectionHash="{hashlib.sha256(raw).hexdigest()}",'
+                  f'focusCause={json.dumps(focus_cause)},definitions={json.dumps(TYPES)};', SCRIPT,
+                  Path(__file__).with_name("voice_notes.js").read_text("utf8"), '</script></body></html>'])
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("".join(pages), encoding="utf8")
 

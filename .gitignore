@@ -21,6 +21,7 @@ credentials*.json
 *.key
 *.pfx
 workspace/
+humor-*-voice.json
 models/
 logs/
 cache/
