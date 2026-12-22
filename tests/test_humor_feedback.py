@@ -37,6 +37,9 @@ class HumorFeedbackTests(unittest.TestCase):
             html = page.read_text("utf8")
             self.assertIn('data-seek="3.000"', html)
             self.assertIn('data-key="cause"', html)
+            self.assertIn("Можно оставить только голосовое пояснение", html)
+            self.assertIn("cause.length || c.dataset.voice==='saved'", html)
+            self.assertIn("else delete c.dataset.voice", html)
             p.write_bytes(b'[{"start":10,"end":20,"onset":20}]')
             with self.assertRaises(ValueError):
                 write_page(p, [1], page, focus_cause=True)

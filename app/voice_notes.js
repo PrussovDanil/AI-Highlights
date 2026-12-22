@@ -32,6 +32,8 @@
    if(blob){clips.set(c,blob);audio.src=URL.createObjectURL(blob)}
    else clips.delete(c);
    audio.hidden=c.querySelector('.remove').hidden=!blob;
+   if(blob)c.dataset.voice='saved';else delete c.dataset.voice;
+   update();
    info.textContent='';
  }
  async function change(c,blob){

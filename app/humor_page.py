@@ -35,12 +35,13 @@ function update(){
   const id=c.dataset.id, h=chosen(c,'humor'), m=chosen(c,'edit'), t=chosen(c,'types'), k=chosen(c,'context');
   const note=c.querySelector('textarea').value;
   const cause=chosen(c,'cause');
-  if(cause.length)marked++;
+  const reviewed=Boolean(cause.length || c.dataset.voice==='saved');
+  if(reviewed)marked++;
   state[id]={humor:h,edit:m,types:t,context:k,cause,note};
   const active=cause.length||h.length||m.length||t.length||k.length||note.trim();
   c.querySelector('.tier').textContent=!m.length?'':m[0]==='5'?'Творческий резерв':
     Number(m[0])>=6?'Основная подборка':'Пропустить';
-  c.classList.toggle('done',Boolean(focusCause?cause.length:active));
+  c.classList.toggle('done',Boolean(focusCause?reviewed:active||reviewed));
   c.querySelector('.hint').textContent=t.map(x=>x+' — '+definitions[x]).join(' ');
   if(!active)continue;
   rows.push(id+'. '+c.dataset.time+' · юмор '+(h[0]||'–')+' · монтаж '+(m[0]||'–')+
@@ -49,12 +50,13 @@ function update(){
    (note.trim()?' — '+note.trim().replace(/\s+/gu,' '):''));
  }
  answer.value=rows.length?heading+'\n'+rows.join('\n'):'';
- const total=focusCause?marked:rows.length;
- document.querySelector('#count').textContent=(focusCause?'Причины ':'С пометками ')+total+' из '+cards.length;
+ const total=focusCause?marked:cards.filter(c=>c.classList.contains('done')).length;
+ document.querySelector('#count').textContent=(focusCause?'Разобрано ':'С пометками ')+total+' из '+cards.length;
  document.querySelector('progress').value=total;
  document.querySelector('#copy').disabled=!rows.length;
  notice.textContent='';
- try{localStorage.setItem(key,JSON.stringify(state));statusLine.textContent='Черновик в этом браузере. Для импорта скопируй оценки в чат.'}
+ try{localStorage.setItem(key,JSON.stringify(state));statusLine.textContent=cards.some(c=>c.dataset.voice==='saved')?
+   'Для передачи голоса скачай файл в конце страницы.':'Черновик в этом браузере. Для импорта скопируй оценки в чат.'}
  catch{statusLine.textContent='Автосохранение недоступно. Скопируй оценки перед закрытием.'}
 }
 let state={};
@@ -133,7 +135,7 @@ def write_page(selection: Path, ids: list[int], target: Path, *, focus_cause: bo
     intro = ("""<h1>Что вызвало смех?</h1>
 <p>Выбери одну главную причину в каждом клипе. Если важны и действие, и слова, нажми «Игра и реплика».
 Если смех слышно, но непонятно почему, выбери «Неясно». Если детектор ошибся — «Смеха нет».</p>
-<p>Старые оценки сохранены. Можно добавить короткое пояснение. Повторное нажатие снимает выбор.</p>"""
+<p>Можно оставить только голосовое пояснение. Баллы необязательны. В конце нажми «Скачать оценки и голос» и прикрепи файл в чат.</p>"""
              if focus_cause else """<h1>Юмор и монтаж</h1>
 <p>Можно заполнить только то, что важно. Повторное нажатие снимает выбор.
 Один момент может сочетать несколько типов юмора.</p>""")
