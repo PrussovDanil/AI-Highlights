@@ -92,18 +92,25 @@ def prepare(anchor: float, lines: list[dict], windows: list[dict]) -> dict:
     return dict(lines=turns, hud=hud)
 
 
-def judge(chat: Callable, payload: dict, *, include_hud: bool) -> dict:
+def judge(chat: Callable, payload: dict, *, include_hud: bool,
+          observations: list[dict] | None = None) -> dict:
     lines = payload["lines"]
     body = dict(lines=lines)
     if include_hud:
         body["hud"] = payload["hud"]
+    prompt = PROMPT
+    if observations is not None:
+        body["observations"] = [{k: item[k] for k in ("start", "end", "signal")}
+                                for item in observations]
+        prompt += (" Наблюдения движения и звука приблизительны. Стрельба может быть фоновой. "
+                   "Не приписывай её игроку. Ищи смысловую связь с репликой или необычный исход.")
     options = dict(cause=["game", "speech", "both", "unknown"],
                    action=["repeat", "long", "surprise", "none"],
                    line=[str(i) for i in range(len(lines)+1)])
     fields = {k: dict(type="string", enum=v) for k, v in options.items()}
     fields["reason"] = dict(type="string", maxLength=120)
     schema = dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
-    reply = chat(PROMPT, body, schema)
+    reply = chat(prompt, body, schema)
     if (not isinstance(reply, dict) or reply.keys() != fields.keys()
             or any(reply[k] not in v for k, v in options.items())
             or not isinstance(reply["reason"], str) or len(reply["reason"]) > 120):
@@ -120,10 +127,11 @@ def judge(chat: Callable, payload: dict, *, include_hud: bool) -> dict:
 
 
 def analyze(chat: Callable, anchor: float, lines: list[dict], windows: list[dict],
-            controls: list[list[dict]]) -> dict:
+            controls: list[list[dict]], *, observations: list[dict] | None = None) -> dict:
     """Use a managed local chat worker and controls from the same recording."""
     payload = prepare(anchor, lines, windows)
     rarity = unusual(payload["hud"], controls)
     return dict(hud=payload["hud"], burst=rarity, mentions=speech_patterns(payload["lines"]),
                 dialogue=judge(chat, payload, include_hud=False),
-                combined=judge(chat, payload, include_hud=True), cause_confirmed=False)
+                combined=judge(chat, payload, include_hud=True, observations=observations),
+                cause_confirmed=False)

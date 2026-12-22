@@ -28,6 +28,20 @@ def _flashes(frames: list[dict], start: int, end: int) -> list[int]:
     return pulses
 
 
+def _pursuing(forward: list[bool], xs: list[float], widths: list[int]) -> bool:
+    """Require sustained approach and a moving, consistently visible target."""
+    mid = len(forward)//2
+    early, late = sum(forward[:mid]), sum(forward[mid:])
+    left, right = median(widths[:5]), median(widths[-5:])
+    if min(early, late) < 2 or right < .75*left or max(left, right) > 2*min(left, right):
+        return False
+    # A single outlier or two alternating HUD icons should not imply chase.
+    occupied = {round(x/3) for x in xs}
+    if len(occupied) < 4 or max(xs)-min(xs) < 8:
+        return False
+    return early+late >= max(6, .20*len(forward))
+
+
 def detect(flow: np.ndarray, frames: list[dict]) -> list[dict]:
     """Separate motion of the view, target tracking and weapon-area flashes."""
     if any(not isfinite(f["light"]) or f["bright"] < 0 or
@@ -51,8 +65,6 @@ def detect(flow: np.ndarray, frames: list[dict]) -> list[dict]:
         xs = [x for _, x, _ in path]
         widths = [next(width for u, v, width in frames[i]["targets"] if (u, v) == (x, y))
                   for i, x, y in path]
-        # A shrinking marker is weak evidence for closing in.
-        stable = median(widths[-5:]) >= .75*median(widths[:5])
         advances = sum(forward[a:b])
         lateral = sum(abs(v) >= 4 for v in pan[a:b])
         residual = sum(j == i+1 and abs(pan[i]) >= 4 and abs(x2-x1-pan[i]) >= 4
@@ -62,8 +74,7 @@ def detect(flow: np.ndarray, frames: list[dict]) -> list[dict]:
         flashes = _flashes(frames, a, b)
         base = dict(start=a/FPS, end=b/FPS, forward=advances, lateral=lateral,
                     residual=residual, flashes=[i/FPS for i in flashes])
-        if (aimed and stable and max(xs)-min(xs) >= 8
-                and advances >= max(6, .20*(b-a))):
+        if aimed and _pursuing(forward[a:b], xs, widths):
             events.append(dict(base, kind="pursuit"))
         elif (aimed and b-a >= FPS*2 and min(xs) < center-5 and max(xs) > center+5
               and residual >= max(7, .55*lateral) and lateral >= .25*(b-a)):
