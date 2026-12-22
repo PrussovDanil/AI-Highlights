@@ -1,5 +1,6 @@
 """Small, class-balanced model of game involvement, not a cause detector."""
-from math import exp
+from math import exp, isfinite
+from random import Random
 
 from app.humor_feedback import CAUSES
 
@@ -14,6 +15,24 @@ def target(cause: str) -> int | None:
 
 def margin(model: dict, features: dict) -> float:
     return model["bias"] + sum(w*features[k] for k, w in model["weights"].items())
+
+
+def blind_sample(scores: list[float], per_quartile: int, seed: int) -> list[int]:
+    """Sample positions from all rank quartiles, breaking ties before grouping."""
+    if type(per_quartile) is not int or per_quartile < 1 or len(scores) < 4*per_quartile:
+        raise ValueError("Insufficient scenes or invalid group size")
+    if not all(map(isfinite, scores)):
+        raise ValueError("Invalid score")
+    rng = Random(seed)
+    ranked = list(range(len(scores)))
+    rng.shuffle(ranked)
+    ranked.sort(key=scores.__getitem__, reverse=True)
+    chosen = []
+    for i in range(4):
+        group = ranked[i*len(scores)//4:(i+1)*len(scores)//4]
+        chosen.extend(rng.sample(group, per_quartile))
+    rng.shuffle(chosen)
+    return chosen
 
 
 def fit(rows: list[tuple[dict, str]]) -> dict:

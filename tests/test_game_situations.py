@@ -1,7 +1,7 @@
 import unittest
 
 from app.game_situations import situations
-from app.situation_profile import compare, fit, margin
+from app.situation_profile import blind_sample, compare, fit, margin
 
 
 def line(at, text, role="microphone"):
@@ -9,6 +9,19 @@ def line(at, text, role="microphone"):
 
 
 class SituationTests(unittest.TestCase):
+    def test_blind_quartiles(self):
+        scores = list(range(71))
+        ids = blind_sample(scores, 5, 24)
+        self.assertEqual(len(set(ids)), 20)
+        for i in range(4):
+            self.assertEqual(sum(i*71//4 <= 70-j < (i+1)*71//4 for j in ids), 5)
+        self.assertEqual(ids, blind_sample(scores, 5, 24))
+        self.assertEqual(len(set(blind_sample([0.]*20, 5, 24))), 20)
+        with self.assertRaises(ValueError):
+            blind_sample(scores, 18, 24)
+        with self.assertRaises(ValueError):
+            blind_sample([float("nan")]*20, 5, 24)
+
     def setUp(self):
         self.tiles = [dict(start=9.5+4*i, end=15.5+4*i, abilities=[], event_links=[],
                            team_kills=[]) for i in range(8)]
