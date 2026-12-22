@@ -24,7 +24,7 @@ def shifts(frames: np.ndarray) -> np.ndarray:
     return np.concatenate([xy, flat.max(axis=-1)[..., None]], axis=-1)
 
 
-def tracks(flow: np.ndarray, markers: list[list[tuple[float, float]]]) -> list[dict]:
+def central_paths(flow: np.ndarray, markers: list[list[tuple[float, float]]]) -> list[list]:
     """Follow a central marker, without assuming its identity survives occlusion."""
     if (flow.shape != (len(markers)-1, 3, 3) or not np.isfinite(flow).all()
             or any(not (0 <= x < WIDTH and 0 <= y < HEIGHT) for row in markers for x, y in row)):
@@ -43,6 +43,11 @@ def tracks(flow: np.ndarray, markers: list[list[tuple[float, float]]]) -> list[d
         x, y = min(candidates, key=lambda p: abs(p[0]-WIDTH/2))
         paths.append([(i, x, y)])
 
+    return paths
+
+
+def tracks(flow: np.ndarray, markers: list[list[tuple[float, float]]]) -> list[dict]:
+    paths = central_paths(flow, markers)
     results = []
     for path in paths:
         first, last = path[0][0], path[-1][0]
