@@ -1,6 +1,7 @@
 import unittest
 
-from app.semantic_window import consensus, prepare, reconsider
+from app.semantic_window import (consensus, isolated_pairs, judge, pair_verdict,
+                                 prepare, reconsider, window_verdict)
 
 
 def sample():
@@ -13,6 +14,21 @@ def sample():
 
 
 class SemanticWindowTest(unittest.TestCase):
+    def test_isolated_only_eligible_and_reversed(self):
+        payload = prepare(40, sample(), [self.line, dict(self.line, start=31, end=32)])
+        pair, = isolated_pairs(payload)
+        seen = []
+        def chat(prompt, body, schema):
+            seen.append(next(iter(body)))
+            self.assertEqual(body["pairs"], ["E1-L1"])
+            return dict(pair="E1-L1", verdict="direct", reason="ok")
+        first, second = [judge(chat, pair, reverse=r) for r in (False, True)]
+        self.assertEqual(seen, ["events", "lines"])
+        self.assertEqual(pair_verdict(first, second), "direct")
+        self.assertEqual(pair_verdict(first, dict(second, verdict="plausible")), "unstable")
+        self.assertEqual(window_verdict(["none", "direct", "direct"]), "direct")
+        self.assertEqual(window_verdict([]), "no_pair")
+
     def setUp(self):
         self.line = dict(start=25, end=26, role="microphone", text="Я промазал")
 

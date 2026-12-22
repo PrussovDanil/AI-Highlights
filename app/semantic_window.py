@@ -54,6 +54,29 @@ def prepare(anchor: float, windows: list[dict], lines: list[dict]) -> dict:
     return dict(events=events, lines=_speech(lines, anchor))
 
 
+def isolated_pairs(payload: dict) -> list[dict]:
+    """Same eligible links as judge, one event and one utterance per request."""
+    return [dict(events=[e], lines=[s]) for e in payload["events"] if e["target"]
+            for s in payload["lines"] if abs(e["at"]-s["start"]) <= 5]
+
+
+def pair_verdict(first: dict, second: dict) -> str:
+    """Disagreement on strength counts as unstable for a single pair."""
+    if first["verdict"] != second["verdict"]:
+        return "unstable"
+    return consensus(first, second)
+
+
+def window_verdict(verdicts: list[str]) -> str:
+    """Count at most one hit per window. Preserve unresolved pairs separately."""
+    if not verdicts:
+        return "no_pair"
+    for level in ("direct", "plausible", "invalid", "unstable", "none"):
+        if level in verdicts:
+            return level
+    raise ValueError("Unknown verdict")
+
+
 def judge(chat: Callable, payload: dict, *, reverse: bool = False) -> dict:
     """Keep IDs stable, counterbalance event and verdict order. No labels or source IDs."""
     events, lines = payload["events"], payload["lines"]
@@ -71,7 +94,10 @@ def judge(chat: Callable, payload: dict, *, reverse: bool = False) -> dict:
                   reason=dict(type="string", maxLength=120),
                   verdict=dict(type="string", enum=choices))
     schema = dict(type="object", properties=fields, required=list(fields), additionalProperties=False)
-    reply = chat(_PROMPT, dict(events=events, lines=lines, pairs=keys), schema)
+    body = dict(events=events, lines=lines, pairs=keys)
+    if reverse and len(events) == len(lines) == 1:
+        body = dict(lines=lines, events=events, pairs=keys)
+    reply = chat(_PROMPT, body, schema)
     if (not isinstance(reply, dict) or set(reply) != set(fields)
             or reply["verdict"] not in choices or not isinstance(reply["pair"], str)
             or not isinstance(reply["reason"], str)):
