@@ -14,10 +14,23 @@ def compare_windows(anchor: float, windows: list[dict], *,
     provide two frames for prior state and six frames for confirming a transition.
     Speech evidence from artificial tile boundaries is deliberately discarded.
     """
-    if not isfinite(anchor) or anchor < 30.5 or len(windows) != 8:
-        raise ValueError("Incomplete comparison window")
     if max_gap is not None and (not isfinite(max_gap) or max_gap <= 0):
         raise ValueError("Expected a positive maximum gap")
+    visual = merge_windows(anchor, windows)
+    result = {}
+    for length in LENGTHS:
+        found = sequence(dict(visual=visual, onset=anchor), [], lookback=length)
+        steps = found["steps"] if found else []
+        if steps and max_gap is not None and anchor-steps[-1]["at"] > max_gap:
+            steps = []
+        result[length] = steps
+    return result
+
+
+def merge_windows(anchor: float, windows: list[dict]) -> dict:
+    """Return all observations, even where there is only one event."""
+    if not isfinite(anchor) or anchor < 30.5 or len(windows) != 8:
+        raise ValueError("Incomplete comparison window")
     keys = ("abilities", "event_links", "team_kills")
     merged = {key: [] for key in keys}
     for index, tile in enumerate(windows):
@@ -34,15 +47,7 @@ def compare_windows(anchor: float, windows: list[dict], *,
                 offset = round(at-anchor, 6)
                 if -30+4*index <= offset < min(0, -26+4*index):
                     merged[key].append(dict(item, at=anchor+offset))
-    visual = dict(merged, start=anchor-30, end=anchor+1)
-    result = {}
-    for length in LENGTHS:
-        found = sequence(dict(visual=visual, onset=anchor), [], lookback=length)
-        steps = found["steps"] if found else []
-        if steps and max_gap is not None and anchor-steps[-1]["at"] > max_gap:
-            steps = []
-        result[length] = steps
-    return result
+    return dict(merged, start=anchor-30, end=anchor+1)
 
 
 def paired_counts(pairs: list[tuple[dict, dict]]) -> dict[int, dict[str, int]]:
