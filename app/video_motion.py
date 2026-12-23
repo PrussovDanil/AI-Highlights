@@ -33,16 +33,20 @@ def choice(answer: str) -> str:
     return match[1] if match else "?"
 
 
-def prepare(processor: Any, family: str, rgb: bytes, reverse: bool, prompt: str) -> Any:
-    if len(rgb) != FRAMES * HEIGHT * WIDTH * 3:
+def prepare(processor: Any, family: str, rgb: bytes, reverse: bool, prompt: str,
+            fps: int = FPS) -> Any:
+    if type(fps) is not int or fps not in (4, 8):
+        raise ValueError("Expected 4 or 8 fps")
+    count = 6 * fps
+    if len(rgb) != count * HEIGHT * WIDTH * 3:
         raise ValueError("Invalid RGB24 video length")
     import torch
     from transformers.video_utils import VideoMetadata
 
-    frames = torch.frombuffer(bytearray(rgb), dtype=torch.uint8).reshape(FRAMES, HEIGHT, WIDTH, 3)
+    frames = torch.frombuffer(bytearray(rgb), dtype=torch.uint8).reshape(count, HEIGHT, WIDTH, 3)
     video = frames.permute(0, 3, 1, 2)
-    metadata = VideoMetadata(total_num_frames=FRAMES, fps=FPS, duration=FRAMES / FPS,
-                             frames_indices=list(range(FRAMES)), width=WIDTH, height=HEIGHT)
+    metadata = VideoMetadata(total_num_frames=count, fps=fps, duration=count / fps,
+                             frames_indices=list(range(count)), width=WIDTH, height=HEIGHT)
     if family == "smol":
         text = f"<|im_start|>User:{processor.video_token}\n{prompt}<end_of_utterance>\nAssistant:"
     else:
@@ -77,7 +81,8 @@ def engine(family: str, weights: Path) -> Iterator[Callable]:
         attn_implementation="sdpa", **opts).eval()
 
     @torch.inference_mode()
-    def compute(path: Path | None, reverse: bool, prompt: str, limit: int = 48) -> dict:
+    def compute(path: Path | None, reverse: bool, prompt: str, limit: int = 48,
+                fps: int = FPS) -> dict:
         start = time.monotonic()
         if path is None:
             content = [{"type": "text", "text": prompt}]
@@ -85,12 +90,14 @@ def engine(family: str, weights: Path) -> Iterator[Callable]:
                                                  tokenize=False, add_generation_prompt=True)
             batch = processor(text=[text], return_tensors="pt")
         else:
-            batch = prepare(processor, family, path.read_bytes(), reverse, prompt)
+            batch = prepare(processor, family, path.read_bytes(), reverse, prompt, fps)
         batch = batch.to("cuda", dtype=torch.bfloat16)
         size = batch.input_ids.shape[1]
         output = model.generate(**batch, do_sample=False, max_new_tokens=limit)
         answer = processor.batch_decode(output[:, size:], skip_special_tokens=True)[0]
+        generated = output.shape[1] - size
         return dict(answer=answer, choice=choice(answer), tokens=size,
+                    reached_limit=generated >= limit,
                     seconds=round(time.monotonic() - start, 2),
                     peak_mib=torch.cuda.max_memory_allocated() // 1024**2)
 

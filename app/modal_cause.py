@@ -37,15 +37,19 @@ def audio_cues(bands: list[dict]) -> dict:
     return dict(events=events, loudest_dbfs=sorted(peaks))
 
 
-def payload(lines: list[dict], audio: dict | None, frames: list[tuple[float, bytes]]) -> dict:
+def scene_data(lines: list[dict], audio: dict | None) -> dict:
     dialogue = [{k: line[k] for k in ("at", "channel", "text")} for line in lines]
     if not dialogue or any(not isfinite(r["at"]) or r["channel"] not in
                            ("microphone", "discord") for r in dialogue):
         raise ValueError("Expected timed A1/A2 dialogue")
-    data = dict(dialogue=dialogue)
+    data: dict = dict(dialogue=dialogue)
     if audio is not None:
         data["A3"] = {k: audio[k] for k in ("events", "loudest_dbfs")}
-    text = json.dumps(data, ensure_ascii=False).replace("<", "‹")
+    return data
+
+
+def payload(lines: list[dict], audio: dict | None, frames: list[tuple[float, bytes]]) -> dict:
+    text = json.dumps(scene_data(lines, audio), ensure_ascii=False).replace("<", "‹")
     content = [dict(type="text", text=text)]
     previous = float("-inf")
     for at, image in frames:
