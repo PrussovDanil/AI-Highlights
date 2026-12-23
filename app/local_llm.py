@@ -46,12 +46,14 @@ class LocalModel:
         finally:
             conn.close()
 
-    def chat(self, system: str, payload: dict, schema: dict) -> dict:
+    def chat(self, system: str, payload: dict, schema: dict, *, max_tokens: int = 256) -> dict:
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 768:
+            raise ValueError("Invalid completion budget")
         text = json.dumps(payload, ensure_ascii=False).replace("<", r"\u003c")
         prompt = (f"<|im_start|>system\n{system}<|im_end|>\n"
                   f"<|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n")
         answer = self.request("/completion", {
-            "prompt": prompt, "temperature": 0, "seed": 42, "n_predict": 256,
+            "prompt": prompt, "temperature": 0, "seed": 42, "n_predict": max_tokens,
             "json_schema": schema, "cache_prompt": True, "stream": False,
         })
         if answer.get("stop_type") == "limit" or answer.get("truncated"):

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from app import multipass
+from app.verified import LIMIT
 
 LABEL = {"game": "Игра", "speech": "Речь", "both": "Вместе", "unknown": "Неясно"}
 ROLE = {"goal": "Цель", "action": "Действие", "outcome": "Исход", "missed": "Упущено"}
@@ -11,15 +12,20 @@ VARIANT = {"plain": "Без словаря", "hinted": "Со словарём", 
 EDIT = {"review": "Посмотреть", "context": "Нужен контекст", "skip": "Пропустить"}
 
 
-def checks(source: dict, own: dict, peer: dict) -> list[str]:
+def checks(source: dict, own: dict, peer: dict, *, detailed: bool = False) -> list[str]:
     """Flag disagreements for human review. Agreement does not establish truth."""
     flags = []
     linked = own.get("linked", {})
     other = peer.get("hinted", {})
-    if any(not own.get(stage) for stage in multipass.STAGES):
+    required = multipass.STAGES + (("unfiltered", "audit") if detailed else ())
+    if any(not own.get(stage) for stage in required):
         flags.append("Есть неполные ответы")
-    if any(len(value) == 110 for answer in own.values() for value in answer.values()):
-        flags.append("Возможно, объяснение обрезано на 110 символах")
+    limit = LIMIT if detailed else 110
+    if any(isinstance(value, str) and len(value) == limit
+           for answer in own.values() for value in answer.values()):
+        flags.append(f"Возможно, объяснение обрезано на {limit} символах")
+    if detailed and not own.get("audit"):
+        flags.append("Проверка ролей недоступна. Объяснение получено без подсказок о ролях.")
     if linked.get("contrast", "").strip().casefold() in LABEL:
         flags.append("Вместо расхождения указана категория")
     if (linked.get("cause") == other.get("cause") and linked.get("cause") in LABEL
@@ -50,7 +56,7 @@ def checks(source: dict, own: dict, peer: dict) -> list[str]:
 
 
 def render(folder: Path, scenes: dict, terms: dict, labels: dict | None = None,
-           previews: dict | None = None) -> str:
+           previews: dict | None = None, *, detailed: bool = False) -> str:
     html = ['''<!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Разбор реплик</title><style>
@@ -86,27 +92,36 @@ section{border-top:1px solid #415873;margin-top:25px}summary{cursor:pointer}
         models = {}
         for size in "48":
             models[size] = {}
-            for stage in multipass.STAGES:
+            for stage in multipass.STAGES + (("audit", "unfiltered") if detailed else ()):
                 path = folder / f"{size}-{key}-{stage}.json"
                 if path.exists():
                     models[size][stage] = json.loads(path.read_bytes()).get("answer", {})
         for size, peer in (("4", "8"), ("8", "4")):
             own = models[size]
             html.append(f"<article><b>Qwen3 {size}B</b>")
-            for stage, title in VARIANT.items():
+            variants = (dict(plain="Без словаря", hinted="Со словарём",
+                             unfiltered="До проверки ролей", linked="После проверки ролей")
+                        if detailed else VARIANT)
+            for stage, title in variants.items():
                 answer = own.get(stage)
                 if answer:
                     html.append(f'<p>{title} · {LABEL[answer["cause"]]}<br>{escape(answer["why"])}'
                                 f'<br>{cite(answer["ref"])}</p>')
-                    if stage == "linked":
+                    if stage in ("linked", "unfiltered"):
                         html.append("<p>Расхождение · " + escape(answer["contrast"]) + "</p>")
             for field, ref in own.get("roles", {}).items():
-                html.append(f"<div>{ROLE[field]} · {cite(ref)}</div>")
+                audit = own.get("audit", {})
+                status = ""
+                if field in audit.get("accepted", {}):
+                    status = " · сохранено"
+                elif field in audit.get("rejected", {}):
+                    status = " · исключено"
+                html.append(f"<div>{ROLE[field]} · {cite(ref)}{status}</div>")
             edit = own.get("edit")
             if edit:
                 html.append(f'<p>Монтаж · {EDIT[edit["decision"]]}<br>{escape(edit["note"])}'
                             f'<br>{cite(edit["setup"])} → {cite(edit["reaction"])}</p>')
-            for flag in checks(source, own, models[peer]):
+            for flag in checks(source, own, models[peer], detailed=detailed):
                 html.append("<aside>" + escape(flag) + "</aside>")
             html.append("</article>")
         html.append("</div></section>")

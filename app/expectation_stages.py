@@ -24,13 +24,15 @@ game — смешно действие, даже если его коммент�
 unknown — мало данных. Выбери опору и класс. Не пересказывай примеры."""
 
 
-def _ask(chat: Callable, prompt: str, body: dict, **fields: list[str]) -> dict:
-    props = {key: dict(type="string", **(dict(enum=values) if values else dict(maxLength=110)))
+def _ask(chat: Callable, prompt: str, body: dict, *, text_limit: int = 110, **fields: list[str]) -> dict:
+    if type(text_limit) is not int or not 1 <= text_limit <= 360:
+        raise ValueError("Invalid text limit")
+    props = {key: dict(type="string", **(dict(enum=values) if values else dict(maxLength=text_limit)))
              for key, values in fields.items()}
     answer = chat(prompt, body, dict(type="object", properties=props, required=list(props),
                                     additionalProperties=False))
     if (not isinstance(answer, dict) or answer.keys() != fields.keys()
-            or any(not isinstance(v, str) or not v.strip() or len(v) > 110
+            or any(not isinstance(v, str) or not v.strip() or len(v) > text_limit
                    or (fields[k] and v not in fields[k]) for k, v in answer.items())):
         raise ValueError("Invalid stage output")
     return answer

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator
 
-from app import multipass, speech_facts as facts
+from app import long_review, multipass, speech_facts as facts, verified
 from app.inference import managed
 from app.large_dialogue import WEIGHTS
 from app.local_llm import SERVER, SHA256, local_model
@@ -91,22 +91,32 @@ def verify_device() -> None:
         raise Halt("device")
 
 
-def review_plan(scenes: dict, terms: dict) -> list[tuple[str, str, str, str]]:
+def review_plan(scenes: dict, terms: dict, *, detailed: bool = False) -> list[tuple[str, str, str, str]]:
     jobs = []
     version = hashlib.sha256(Path(multipass.__file__).read_bytes()).hexdigest()
+    if detailed:
+        version += hashlib.sha256(Path(verified.__file__).read_bytes()
+                                  + Path(long_review.__file__).read_bytes()).hexdigest()
     for size, key, split, base in plan(scenes, False):
         if not split:
             continue
         source = multipass.evidence(scenes[key], terms)
-        for stage in multipass.STAGES:
+        for stage in (long_review.STAGES if detailed else multipass.STAGES):
             raw = json.dumps([version, base, stage, source])
             jobs.append((size, key, stage, hashlib.sha256(raw.encode()).hexdigest()))
     return jobs
 
 
 def review_step(chat: Callable, folder: Path, size: str, key: str, stage: str,
-                lines: list[dict], terms: dict) -> dict:
+                lines: list[dict], terms: dict, *, detailed: bool = False) -> dict:
     source = multipass.evidence(lines, terms)
+    if detailed:
+        dependency = {"audit": "roles", "unfiltered": "roles", "linked": "audit"}.get(stage)
+        previous = {}
+        if dependency:
+            path = folder / f"{size}-{key}-{dependency}.json"
+            previous = json.loads(path.read_bytes()).get("answer", {})
+        return dict(answer=long_review.step(chat, stage, source, previous))
     roles = None
     if stage == "linked":
         previous = json.loads((folder / f"{size}-{key}-roles.json").read_bytes())
@@ -115,7 +125,7 @@ def review_step(chat: Callable, folder: Path, size: str, key: str, stage: str,
 
 
 def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
-        terms: dict | None = None, pilot: bool = False) -> dict:
+        terms: dict | None = None, pilot: bool = False, detailed: bool = False) -> dict:
     session = Session(folder, minutes)
     summary = dict(state="starting", started=datetime.now().isoformat(timespec="seconds"),
                    total=0, ok=0, invalid=0, reused=0, minutes=minutes)
@@ -128,7 +138,7 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
         atomic(folder / "report.json", summary)
 
     try:
-        jobs = plan(scenes, smoke) if terms is None else review_plan(scenes, terms)
+        jobs = plan(scenes, smoke) if terms is None else review_plan(scenes, terms, detailed=detailed)
         archive(folder)
         summary["total"] = len(jobs)
         manifest = folder / "plan.json"
@@ -157,7 +167,7 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                     session.model = size
                     report("running")
                     with monitor("gentle", 0, before_model=True, observe=session.observe) as guard:
-                        with managed(guard, model, size) as chat:
+                        with managed(guard, long_review.model if detailed else model, size) as chat:
                             for key, split, path, digest in batch:
                                 session.wait(guard, 2 if pilot else REST_SECONDS)
                                 try:
@@ -165,7 +175,7 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                                         result = facts.extract(chat, scenes[key], split=split)
                                     else:
                                         result = review_step(chat, folder, size, key, split,
-                                                             scenes[key], terms)
+                                                             scenes[key], terms, detailed=detailed)
                                     state = "ok"
                                 except ValueError as exc:
                                     if str(exc) != "Invalid stage output":
@@ -178,7 +188,7 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
         if terms is not None:
             output = folder / "review.html"
             temp = output.with_suffix(".tmp")
-            temp.write_text(render(folder, scenes, terms), encoding="utf8")
+            temp.write_text(render(folder, scenes, terms, detailed=detailed), encoding="utf8")
             temp.replace(output)
         report("complete_with_invalid" if summary["invalid"] else "complete")
     except Halt as exc:
@@ -198,14 +208,17 @@ def main() -> int:
                                           "pilot", "resume-pilot", "prepare-review",
                                           "review", "resume-review"))
     parser.add_argument("--minutes", type=int, default=360)
+    parser.add_argument("--detailed", action="store_true")
     args = parser.parse_args()
+    if args.detailed and args.action not in ("prepare-review", "review", "resume-review"):
+        parser.error("--detailed requires a review action")
     if not 1 <= args.minutes <= 720:
         parser.error("Expected 1 to 720 minutes")
     if ROOT.resolve().drive.upper() != "C:":
         parser.error("Local C drive required")
     ROOT.mkdir(exist_ok=True)
     if args.action == "stop":
-        for name in ("smoke", "batch", "pilot", "review"):
+        for name in ("smoke", "batch", "pilot", "review", "detailed"):
             folder = ROOT / name
             if folder.exists():
                 (folder / "STOP").touch()
@@ -218,6 +231,8 @@ def main() -> int:
     pilot = args.action in ("pilot", "resume-pilot")
     review = args.action in ("review", "resume-review", "prepare-review")
     folder = ROOT / ("pilot" if pilot else "review" if review else "smoke" if smoke else "batch")
+    if args.detailed:
+        folder = ROOT / "detailed"
     folder.mkdir(exist_ok=True)
     try:
         with exclusive(ROOT):
@@ -233,7 +248,7 @@ def main() -> int:
                     if not 1 <= len(scenes) <= 20:
                         raise ValueError("Invalid pilot")
             if review:
-                jobs = review_plan(scenes, terms)
+                jobs = review_plan(scenes, terms, detailed=args.detailed)
                 queue = folder / "queue.json"
                 if args.action == "prepare-review":
                     atomic(queue, dict(jobs=jobs))
@@ -241,7 +256,8 @@ def main() -> int:
                     return 0
                 if queue.exists() and json.loads(queue.read_bytes())["jobs"] != list(map(list, jobs)):
                     raise Halt("queue_mismatch")
-            result = run(folder, scenes, args.minutes, smoke, terms=terms, pilot=pilot)
+            result = run(folder, scenes, args.minutes, smoke, terms=terms, pilot=pilot,
+                         detailed=args.detailed)
             print(json.dumps(result))
             return 0 if result["state"].startswith("complete") else 1
     except Halt as exc:
