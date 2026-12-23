@@ -1,5 +1,33 @@
 # AI Highlights
 
+### CUDA и Vulkan для текстовых Qwen3 на Windows
+
+В `app.local_llm.local_model` передайте `device="CUDA0"` для отдельной сборки
+CUDA или `device="Vulkan0"` для исходной сборки. Сначала сверьте номер устройства
+с моделью NVIDIA. Значения по умолчанию не менялись. Это выбор сервера llama.cpp
+для GGUF, независимый от настройки CUDA для распознавания речи.
+
+Для воспроизведения использованы архивы [llama.cpp b13304](https://github.com/ggml-org/llama.cpp/releases/tag/b13304)
+для Windows x64. Сверьте SHA-256 до распаковки. Два архива CUDA распаковываются
+в одну отдельную папку `models\llama-b13304-cuda124`, Vulkan в `models\llama-b13304`.
+Менять системный PATH не требуется.
+
+| Архив | SHA-256 |
+|---|---|
+| llama-b13304-bin-win-vulkan-x64.zip | `d1921e88a33f0d43b6a81cfd2703cecb46fa418c3a126834a6bcf7314f21f1ef` |
+| llama-b13304-bin-win-cuda-12.4-x64.zip | `5d35bc5d631b88859768ae503b15653533b0c1d65236a76dd5cfe05e9b150ef0` |
+| cudart-llama-bin-win-cuda-12.4-x64.zip | `8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6` |
+
+```cmd
+models\llama-b13304\llama-server.exe --list-devices
+models\llama-b13304-cuda124\llama-server.exe --list-devices
+```
+
+При сравнении вызывайте сервер через `managed` с активным монитором gentle.
+Функция `app.backend_metrics.compare` сверяет порядок отпечатков запросов
+и считает скорость по сумме `predicted_n` и `predicted_ms`. Поле `elapsed`
+содержит длительность вызова в секундах без ожидания защиты между запросами.
+
 ### Независимые вопросы о реакции
 
 Для локального эксперимента вызовите `app.independent_cause.analyze(checked_chat, payload, observations)`

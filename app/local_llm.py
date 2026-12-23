@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import secrets
 import socket
 import subprocess
@@ -16,7 +17,15 @@ from app.resources import unchecked
 MODEL = Path("models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf")
 SHA256 = "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"
 SERVER = Path("models/llama-b13304/llama-server.exe")
+CUDA_SERVER = Path("models/llama-b13304-cuda124/llama-server.exe")
 HOST = "127.0.0.1"
+
+
+def server_for(device: str) -> Path:
+    """Select the matching standalone build without changing system DLL paths."""
+    if re.fullmatch(r"CUDA[0-9]+", device):
+        return CUDA_SERVER
+    return SERVER
 
 
 class LocalModel:
@@ -64,7 +73,7 @@ def local_model(threads: int, device: str,
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
     api = LocalModel(port, secrets.token_hex(24))
-    args = [str(SERVER.resolve()), "-m", str(model[0].resolve()), "--host", HOST, "--port", str(port),
+    args = [str(server_for(device).resolve()), "-m", str(model[0].resolve()), "--host", HOST, "--port", str(port),
             "--api-key", api.token, "-c", "4096", "-np", "1", "-t", str(threads),
             "--reasoning", "off", "--device", device, "-ngl", "0" if device == "none" else "99"]
     if projector:
