@@ -1,0 +1,104 @@
+"""Windows-only session controls for a manually started local batch."""
+import ctypes
+import json
+import time
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import Iterator
+
+from app.resources import Guard, ResourceError, Sample, emergency
+
+COOL_CPU = 65
+COOL_GPU = 55
+REST_SECONDS = 15
+
+
+class Halt(ResourceError):
+    """Reason codes only. Do not persist exception payloads from other sources."""
+
+
+def on_ac() -> bool:
+    status = ctypes.create_string_buffer(12)
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(status):
+        raise Halt("power_sensor")
+    return status.raw[0] == 1
+
+
+@contextmanager
+def exclusive(folder: Path) -> Iterator[None]:
+    import msvcrt
+
+    with (folder / "night.lock").open("a+b") as stream:
+        stream.seek(0)
+        try:
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise Halt("busy") from exc
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+@contextmanager
+def awake() -> Iterator[None]:
+    if not on_ac():
+        raise Halt("no_ac")
+    change = ctypes.windll.kernel32.SetThreadExecutionState
+    if not change(0x80000001):  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        raise Halt("sleep_guard")
+    try:
+        yield
+    finally:
+        change(0x80000000)
+
+
+class Session:
+    def __init__(self, folder: Path, minutes: int):
+        if type(minutes) is not int or not 1 <= minutes <= 720:
+            raise ValueError("Expected 1 to 720 minutes")
+        self.folder = folder
+        self.deadline = time.monotonic() + minutes * 60
+        self.last: Sample | None = None
+        self.peak_cpu = self.peak_gpu = self.pauses = 0
+        self.previous = ""
+        self.model = ""
+        self.reason = ""
+
+    def check(self) -> None:
+        if (self.folder / "STOP").exists():
+            raise Halt("manual_stop")
+        if time.monotonic() >= self.deadline:
+            raise Halt("time_limit")
+        if not on_ac():
+            raise Halt("no_ac")
+
+    def observe(self, sample: Sample, mode: str) -> None:
+        self.peak_cpu = max(self.peak_cpu, sample.cpu_c)
+        self.peak_gpu = max(self.peak_gpu, sample.gpu_c)
+        self.pauses += int(mode == "pause" and self.previous != mode)
+        self.previous = mode
+        with (self.folder / "samples.jsonl").open("a", encoding="utf8") as log:
+            record = dict(t=time.time(), model=self.model, state=mode, **asdict(sample))
+            print(json.dumps(record), file=log)
+        try:
+            if emergency(sample):
+                raise Halt("emergency")
+            self.check()
+        except Halt as exc:
+            self.reason = str(exc)
+            raise
+        self.last = sample
+
+    def wait(self, guard: Guard, rest: int) -> None:
+        earliest = time.monotonic() + rest
+        while True:
+            self.check()
+            guard.checkpoint()
+            sample = self.last
+            if (sample and sample.cpu_c <= COOL_CPU and sample.gpu_c <= COOL_GPU
+                    and time.monotonic() >= earliest):
+                return
+            time.sleep(1)
