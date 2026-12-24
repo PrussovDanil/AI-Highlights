@@ -11,6 +11,40 @@ from app.resources import ResourceError, Sample
 
 
 class NightTests(unittest.TestCase):
+    def test_large_model_requires_cooler_sample(self):
+        session = Session(self.folder, 1)
+        session.model = "8"
+        session.last = Sample(59, 50, 0, 4000, 4000, 6000)
+        def cool(_):
+            session.last = Sample(58, 50, 0, 4000, 4000, 6000)
+        with patch("app.night_runtime.time.sleep", side_effect=cool) as delay:
+            session.wait(Mock(), 0)
+            delay.assert_called_once()
+
+    def test_early_thermal_stop_and_cooling(self):
+        session = Session(self.folder, 5)
+        session.observe(Sample(75, 55, 10, 4000, 4000, 6000), "slow")
+        self.assertGreater(session.cool_until, 0)
+        for cpu, gpu in [(78, 50), (60, 69)]:
+            with self.assertRaisesRegex(Halt, "thermal_stop"):
+                session.observe(Sample(cpu, gpu, 10, 4000, 4000, 6000), "slow")
+
+    def test_nvidia_second_and_memory_settings(self):
+        import os
+        with patch.dict(os.environ), patch("app.night.verify_device", side_effect=["1", "0"]), \
+                patch("app.night.model", return_value=nullcontext("chat")):
+            with night.night_worker("8", False) as chat:
+                self.assertEqual(chat, "chat")
+                self.assertEqual(os.environ["GGML_VK_VISIBLE_DEVICES"], "1")
+                self.assertEqual(os.environ["LLAMA_ARG_CACHE_RAM"], "0")
+
+    def test_never_load_after_wrong_mapping(self):
+        import os
+        with patch.dict(os.environ), patch("app.night.verify_device", return_value="1"), \
+                self.assertRaisesRegex(Halt, "device"):
+            with night.night_worker("8", True):
+                self.fail("Wrong GPU")
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

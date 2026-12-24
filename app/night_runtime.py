@@ -12,6 +12,10 @@ from app.resources import Guard, ResourceError, Sample, emergency
 COOL_CPU = 65
 COOL_GPU = 55
 REST_SECONDS = 15
+LARGE_REST_SECONDS = 5
+LARGE_COOL = (58, 50)
+EARLY_STOP = (78, 69)
+EXTEND_REST = (75, 67)
 
 
 class Halt(ResourceError):
@@ -66,6 +70,7 @@ class Session:
         self.previous = ""
         self.model = ""
         self.reason = ""
+        self.cool_until = 0.0
 
     def check(self) -> None:
         if (self.folder / "STOP").exists():
@@ -86,6 +91,10 @@ class Session:
         try:
             if emergency(sample):
                 raise Halt("emergency")
+            if sample.cpu_c >= EARLY_STOP[0] or sample.gpu_c >= EARLY_STOP[1]:
+                raise Halt("thermal_stop")
+            if sample.cpu_c >= EXTEND_REST[0] or sample.gpu_c >= EXTEND_REST[1]:
+                self.cool_until = time.monotonic() + 60
             self.check()
         except Halt as exc:
             self.reason = str(exc)
@@ -98,7 +107,8 @@ class Session:
             self.check()
             guard.checkpoint()
             sample = self.last
-            if (sample and sample.cpu_c <= COOL_CPU and sample.gpu_c <= COOL_GPU
-                    and time.monotonic() >= earliest):
+            cpu, gpu = LARGE_COOL if self.model == "8" else (COOL_CPU, COOL_GPU)
+            if (sample and sample.cpu_c <= cpu and sample.gpu_c <= gpu
+                    and time.monotonic() >= max(earliest, self.cool_until)):
                 return
             time.sleep(1)

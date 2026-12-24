@@ -14,7 +14,7 @@ from app import long_review, multipass, speech_facts as facts, verified
 from app.inference import managed
 from app.large_dialogue import WEIGHTS
 from app.local_llm import SERVER, SHA256, local_model
-from app.night_runtime import REST_SECONDS, Halt, Session, awake, exclusive
+from app.night_runtime import LARGE_REST_SECONDS, REST_SECONDS, Halt, Session, awake, exclusive
 from app.resources import ResourceError, monitor
 from app.review_report import render
 from app.settings import load_settings
@@ -81,14 +81,31 @@ def model(size: str) -> Iterator[Callable]:
         yield api.chat
 
 
-def verify_device() -> None:
+def verify_device() -> str:
     settings = load_settings(Path("config.yaml"))
     if settings.runtime.profile != "gentle" or settings.runtime.gpu_index != 0:
         raise Halt("profile")
     listing = subprocess.check_output([str(SERVER), "--list-devices"], stderr=subprocess.STDOUT,
                                       timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
-    if b"Vulkan0: NVIDIA GeForce RTX 4060 Laptop GPU" not in listing:
+    devices = re.findall(rb"\bVulkan(\d+): NVIDIA GeForce RTX 4060 Laptop GPU(?=\s|$)", listing)
+    if len(devices) != 1:
         raise Halt("device")
+    return devices[0].decode("ascii")
+
+
+@contextmanager
+def night_worker(size: str, detailed: bool) -> Iterator[Callable]:
+    """Configure only the disposable worker, then verify the remapped GPU."""
+    index = verify_device()
+    if index != "0":
+        os.environ["GGML_VK_VISIBLE_DEVICES"] = index
+        if verify_device() != "0":
+            raise Halt("device")
+    if size == "8":
+        os.environ.update(LLAMA_ARG_LOAD_MODE="none", LLAMA_ARG_CACHE_RAM="0",
+                          LLAMA_ARG_UBATCH="128")
+    with (long_review.model if detailed else model)(size) as chat:
+        yield chat
 
 
 def review_plan(scenes: dict, terms: dict, *, detailed: bool = False) -> list[tuple[str, str, str, str]]:
@@ -167,9 +184,10 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                     session.model = size
                     report("running")
                     with monitor("gentle", 0, before_model=True, observe=session.observe) as guard:
-                        with managed(guard, long_review.model if detailed else model, size) as chat:
+                        with managed(guard, night_worker, size, detailed) as chat:
                             for key, split, path, digest in batch:
-                                session.wait(guard, 2 if pilot else REST_SECONDS)
+                                rest = LARGE_REST_SECONDS if size == "8" else REST_SECONDS
+                                session.wait(guard, 2 if pilot else rest)
                                 try:
                                     if terms is None:
                                         result = facts.extract(chat, scenes[key], split=split)
