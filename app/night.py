@@ -15,7 +15,7 @@ from app.inference import managed
 from app.large_dialogue import WEIGHTS
 from app.local_llm import SERVER, SHA256, local_model
 from app.night_runtime import LARGE_REST_SECONDS, REST_SECONDS, Halt, Session, awake, exclusive
-from app.resources import ResourceError, monitor
+from app.resources import ResourceError, ResourceLimit, SensorError, monitor
 from app.review_report import render
 from app.settings import load_settings
 
@@ -151,7 +151,8 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
         summary.update(state=state, updated=datetime.now().isoformat(timespec="seconds"),
                        model=session.model or None, cpu_max=session.peak_cpu or None,
                        gpu_max=session.peak_gpu or None,
-                       pauses=session.pauses)
+                       pauses=session.pauses, ram_min_mib=session.min_ram,
+                       memory_waits=session.memory_waits)
         atomic(folder / "report.json", summary)
 
     try:
@@ -182,27 +183,38 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                     if not batch:
                         continue
                     session.model = size
-                    report("running")
-                    with monitor("gentle", 0, before_model=True, observe=session.observe) as guard:
-                        with managed(guard, night_worker, size, detailed) as chat:
-                            for key, split, path, digest in batch:
-                                rest = LARGE_REST_SECONDS if size == "8" else REST_SECONDS
-                                session.wait(guard, 2 if pilot else rest)
-                                try:
-                                    if terms is None:
-                                        result = facts.extract(chat, scenes[key], split=split)
-                                    else:
-                                        result = review_step(chat, folder, size, key, split,
-                                                             scenes[key], terms, detailed=detailed)
-                                    state = "ok"
-                                except ValueError as exc:
-                                    if str(exc) != "Invalid stage output":
-                                        raise
-                                    state, result = "invalid", {}
-                                atomic(path, dict(digest=digest, state=state, **result))
-                                summary[state] += 1
-                                report("running")
-                                print(f'{summary["ok"] + summary["invalid"]}/{len(jobs)}', flush=True)
+                    while batch:
+                        try:
+                            report("running")
+                            with monitor("gentle", 0, before_model=True, observe=session.watch_model) as guard:
+                                with managed(guard, night_worker, size, detailed) as chat:
+                                    while batch:
+                                        key, split, path, digest = batch[0]
+                                        rest = LARGE_REST_SECONDS if size == "8" else REST_SECONDS
+                                        session.wait(guard, 2 if pilot else rest)
+                                        try:
+                                            if terms is None:
+                                                result = facts.extract(chat, scenes[key], split=split)
+                                            else:
+                                                result = review_step(chat, folder, size, key, split,
+                                                                     scenes[key], terms, detailed=detailed)
+                                            state = "ok"
+                                        except ValueError as exc:
+                                            if str(exc) != "Invalid stage output":
+                                                raise
+                                            state, result = "invalid", {}
+                                        atomic(path, dict(digest=digest, state=state, **result))
+                                        batch.pop(0)
+                                        summary[state] += 1
+                                        report("running")
+                                        print(f'{summary["ok"] + summary["invalid"]}/{len(jobs)}', flush=True)
+                        except ResourceLimit as exc:
+                            if exc.code != "low_ram":
+                                raise
+                            session.observe(exc.reading, exc.code)
+                            session.memory_waits += 1
+                            report("waiting_ram")
+                            session.wait_memory()
         if terms is not None:
             output = folder / "review.html"
             temp = output.with_suffix(".tmp")
@@ -211,8 +223,17 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
         report("complete_with_invalid" if summary["invalid"] else "complete")
     except Halt as exc:
         report(str(exc))
-    except ResourceError:
-        report(session.reason or "resource_stop")
+    except ResourceLimit as exc:
+        report(exc.code)
+    except SensorError as exc:
+        report(exc.source.value[1])
+    except ResourceError as exc:
+        safe = {"Нет свежих показаний датчиков.": "stale_sample",
+                "Некорректные показания датчиков.": "invalid_sample",
+                "Сбой мониторинга.": "monitor_failure",
+                "Не удалось проверить память или диск.": "memory_disk_sensor",
+                "Не удалось завершить вычислительный процесс.": "worker_shutdown"}
+        report(session.reason or safe.get(str(exc), "resource_stop"))
     except KeyboardInterrupt:
         report("manual_stop")
     except Exception as exc:

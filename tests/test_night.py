@@ -7,10 +7,50 @@ from unittest.mock import Mock, patch
 
 from app import night
 from app.night_runtime import Halt, Session, awake
-from app.resources import ResourceError, Sample
+from app.resources import ResourceError, ResourceLimit, Sample, state
 
 
 class NightTests(unittest.TestCase):
+    def test_memory_retry_keeps_finished_job(self):
+        low = Sample(55, 44, 0, 4000, 1100, 6000)
+        chat = Mock(side_effect=[self.good, ResourceLimit("low_ram", low), self.good])
+        self.fake(chat)
+        with patch.object(Session, "wait_memory") as wait:
+            result = night.run(self.folder, self.scenes, 1, True)
+        wait.assert_called_once()
+        self.assertEqual((result["ok"], result["memory_waits"], result["ram_min_mib"]), (2, 1, 1100))
+        self.assertEqual(chat.call_count, 3)
+
+    def test_memory_recovery_stability_and_stop(self):
+        session = Session(self.folder, 1)
+        low = Sample(55, 44, 0, 4000, 800, 6000)
+        high = Sample(55, 44, 0, 4000, 6000, 6000)
+        clock = Mock()
+        clock.monotonic.return_value = 0
+        clock.sleep.side_effect = lambda _: setattr(clock.monotonic, "return_value",
+                                                   clock.monotonic.return_value + 15)
+        clock.time.return_value = 0
+        session.deadline = 120
+        with patch("app.night_runtime.sample", side_effect=[high, low, high, high, high]) as read, \
+                patch("app.night_runtime.time", clock):
+            session.wait_memory()
+            self.assertEqual(read.call_count, 5)
+        (self.folder / "STOP").touch()
+        with self.assertRaisesRegex(Halt, "manual_stop"):
+            session.wait_memory()
+
+    def test_memory_thermal_and_limits(self):
+        session = Session(self.folder, 1)
+        with self.assertRaisesRegex(ResourceLimit, "low_ram"):
+            session.watch_model(Sample(50, 44, 0, 4000, 1400, 6000), "ready")
+        with patch("app.night_runtime.time.sleep"), patch("app.night_runtime.sample",
+                return_value=Sample(78, 44, 0, 4000, 800, 6000)):
+            with self.assertRaisesRegex(Halt, "thermal_stop"):
+                session.wait_memory()
+        for vram, disk, code in [(100, 6000, "low_vram"), (4000, 100, "low_disk")]:
+            with self.assertRaisesRegex(ResourceLimit, code):
+                state(Sample(50, 44, 0, vram, 800, disk))
+
     def test_large_model_requires_cooler_sample(self):
         session = Session(self.folder, 1)
         session.model = "8"

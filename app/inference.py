@@ -161,7 +161,9 @@ class Worker:
                 if not self.interrupted.is_set():
                     raise RuntimeError("Потеряна связь с моделью.") from exc
             self.close()
-            if self.fault or self.guard.error:
+            if self.guard.error:
+                raise self.guard.error
+            if self.fault:
                 raise ResourceError("Вычисление остановлено из-за сбоя мониторинга или нехватки ресурсов.")
             write_event(Event.RESOURCE_INTERRUPT)
             if attempt:

@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Iterator
 
-from app.resources import Guard, ResourceError, Sample, emergency
+from app.resources import Guard, ResourceError, ResourceLimit, Sample, emergency, sample, state
 
 COOL_CPU = 65
 COOL_GPU = 55
@@ -16,6 +16,9 @@ LARGE_REST_SECONDS = 5
 LARGE_COOL = (58, 50)
 EARLY_STOP = (78, 69)
 EXTEND_REST = (75, 67)
+RAM_UNLOAD = 1536
+RAM_RELOAD = 5120
+STABLE_SECONDS = 30
 
 
 class Halt(ResourceError):
@@ -71,6 +74,35 @@ class Session:
         self.model = ""
         self.reason = ""
         self.cool_until = 0.0
+        self.min_ram: int | None = None
+        self.memory_waits = 0
+
+    def watch_model(self, reading: Sample, mode: str) -> None:
+        if reading.ram_free_mib < RAM_UNLOAD:
+            raise ResourceLimit("low_ram", reading)
+        self.observe(reading, mode)
+
+    def wait_memory(self) -> None:
+        stable = None
+        while True:
+            self.check()
+            time.sleep(2)
+            reading = sample(0)
+            try:
+                mode = state(reading)
+            except ResourceLimit as exc:
+                if exc.code != "low_ram":
+                    raise
+                mode = "low_ram"
+            self.observe(reading, "waiting_ram")
+            if mode != "ready" or reading.ram_free_mib < RAM_RELOAD:
+                stable = None
+                continue
+            now = time.monotonic()
+            if stable is None:
+                stable = now
+            if now - stable >= STABLE_SECONDS:
+                return
 
     def check(self) -> None:
         if (self.folder / "STOP").exists():
@@ -81,6 +113,8 @@ class Session:
             raise Halt("no_ac")
 
     def observe(self, sample: Sample, mode: str) -> None:
+        self.min_ram = min(self.min_ram if self.min_ram is not None else sample.ram_free_mib,
+                           sample.ram_free_mib)
         self.peak_cpu = max(self.peak_cpu, sample.cpu_c)
         self.peak_gpu = max(self.peak_gpu, sample.gpu_c)
         self.pauses += int(mode == "pause" and self.previous != mode)

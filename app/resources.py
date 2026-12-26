@@ -95,11 +95,22 @@ SENSOR_BACKOFF = (.25, .5)
 MAX_AGE = 8
 
 
+class ResourceLimit(ResourceError):
+    def __init__(self, code: str, reading: Sample):
+        self.code = code
+        self.reading = reading
+        super().__init__(code)
+
+
 def state(s: Sample, paused: bool = False) -> str:
     if not (0 < s.cpu_c <= 125 and 0 < s.gpu_c <= 125 and 0 <= s.gpu_percent <= 100):
         raise ResourceError("Некорректные показания датчиков.")
-    if s.ram_free_mib < 1024 or s.vram_free_mib < 256 or s.disk_free_mib < 2048:
-        raise ResourceError("Недостаточно свободной RAM, VRAM или места на диске.")
+    if s.disk_free_mib < 2048:
+        raise ResourceLimit("low_disk", s)
+    if s.vram_free_mib < 256:
+        raise ResourceLimit("low_vram", s)
+    if s.ram_free_mib < 1024:
+        raise ResourceLimit("low_ram", s)
     if s.cpu_c >= 80 or s.gpu_c >= 70 or (paused and (s.cpu_c > 68 or s.gpu_c > 58)):
         return "pause"
     if s.cpu_c >= CPU_SLOW_C or s.gpu_c >= 65 or s.gpu_percent > 60:
