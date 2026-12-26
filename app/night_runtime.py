@@ -21,6 +21,15 @@ RAM_RELOAD = 5120
 STABLE_SECONDS = 30
 
 
+def adaptive_rest(reading: Sample) -> int:
+    """Minimum 8B rest. The independent start and emergency gates still apply."""
+    if reading.cpu_c <= 54 and reading.gpu_c <= 47:
+        return 2
+    if reading.cpu_c <= 56 and reading.gpu_c <= 49:
+        return 3
+    return LARGE_REST_SECONDS
+
+
 class Halt(ResourceError):
     """Reason codes only. Do not persist exception payloads from other sources."""
 
@@ -135,14 +144,15 @@ class Session:
             raise
         self.last = sample
 
-    def wait(self, guard: Guard, rest: int) -> None:
-        earliest = time.monotonic() + rest
+    def wait(self, guard: Guard, rest: int, *, adaptive: bool = False) -> None:
+        started = time.monotonic()
         while True:
             self.check()
             guard.checkpoint()
             sample = self.last
+            delay = adaptive_rest(sample) if adaptive and sample and self.model == "8" else rest
             cpu, gpu = LARGE_COOL if self.model == "8" else (COOL_CPU, COOL_GPU)
             if (sample and sample.cpu_c <= cpu and sample.gpu_c <= gpu
-                    and time.monotonic() >= max(earliest, self.cool_until)):
+                    and time.monotonic() >= max(started + delay, self.cool_until)):
                 return
             time.sleep(1)

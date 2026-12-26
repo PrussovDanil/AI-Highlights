@@ -11,6 +11,28 @@ from app.resources import ResourceError, ResourceLimit, Sample, state
 
 
 class NightTests(unittest.TestCase):
+    def test_adaptive_8b_rest(self):
+        from app.night_runtime import adaptive_rest
+        for cpu, gpu, expected in [(54, 47, 2), (55, 47, 3), (54, 48, 3),
+                                   (56, 49, 3), (57, 47, 5), (53, 50, 5)]:
+            self.assertEqual(adaptive_rest(Sample(cpu, gpu, 0, 4000, 6000, 6000)), expected)
+
+    def test_adaptive_wait_respects_reheating_and_extra_rest(self):
+        session = Session(self.folder, 1)
+        session.model = "8"
+        session.last = Sample(54, 47, 0, 4000, 6000, 6000)
+        session.cool_until = 6
+        session.deadline = 20
+        with patch("app.night_runtime.time") as clock:
+            clock.monotonic.return_value = 0
+            def tick(_):
+                clock.monotonic.return_value += 1
+                cpu = 60 if clock.monotonic.return_value < 7 else 56
+                session.last = Sample(cpu, 47, 0, 4000, 6000, 6000)
+            clock.sleep.side_effect = tick
+            session.wait(Mock(), 5, adaptive=True)
+            self.assertEqual(clock.sleep.call_count, 7)
+
     def test_memory_retry_keeps_finished_job(self):
         low = Sample(55, 44, 0, 4000, 1100, 6000)
         chat = Mock(side_effect=[self.good, ResourceLimit("low_ram", low), self.good])

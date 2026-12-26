@@ -191,7 +191,8 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                                     while batch:
                                         key, split, path, digest = batch[0]
                                         rest = LARGE_REST_SECONDS if size == "8" else REST_SECONDS
-                                        session.wait(guard, 2 if pilot else rest)
+                                        session.wait(guard, 2 if pilot else rest,
+                                                     adaptive=detailed and size == "8")
                                         try:
                                             if terms is None:
                                                 result = facts.extract(chat, scenes[key], split=split)
