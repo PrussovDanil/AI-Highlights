@@ -21,6 +21,15 @@ RAM_RELOAD = 5120
 STABLE_SECONDS = 30
 
 
+def review_pacing(size: str, pace: str) -> tuple[int, bool]:
+    """Return the minimum delay and whether to use the adaptive 8B timer."""
+    if size not in ("4", "8") or pace not in ("day", "night"):
+        raise ValueError("Unknown model or pace")
+    if pace == "night":
+        return (REST_SECONDS if size == "4" else 10), False
+    return LARGE_REST_SECONDS, size == "8"
+
+
 def adaptive_rest(reading: Sample) -> int:
     """Minimum 8B rest. The independent start and emergency gates still apply."""
     if reading.cpu_c <= 54 and reading.gpu_c <= 47:

@@ -15,6 +15,7 @@ from app.inference import managed
 from app.large_dialogue import WEIGHTS
 from app.local_llm import SERVER, SHA256, local_model
 from app.night_runtime import LARGE_REST_SECONDS, REST_SECONDS, Halt, Session, awake, exclusive
+from app.night_runtime import review_pacing
 from app.resources import ResourceError, ResourceLimit, SensorError, monitor
 from app.review_report import render
 from app.settings import load_settings
@@ -142,10 +143,12 @@ def review_step(chat: Callable, folder: Path, size: str, key: str, stage: str,
 
 
 def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
-        terms: dict | None = None, pilot: bool = False, detailed: bool = False) -> dict:
+        terms: dict | None = None, pilot: bool = False, detailed: bool = False,
+        pace: str = "night") -> dict:
     session = Session(folder, minutes)
     summary = dict(state="starting", started=datetime.now().isoformat(timespec="seconds"),
-                   total=0, ok=0, invalid=0, reused=0, minutes=minutes)
+                   total=0, ok=0, invalid=0, reused=0, minutes=minutes,
+                   pace=pace if detailed else "standard")
 
     def report(state: str) -> None:
         summary.update(state=state, updated=datetime.now().isoformat(timespec="seconds"),
@@ -183,6 +186,10 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                     if not batch:
                         continue
                     session.model = size
+                    rest = LARGE_REST_SECONDS if size == "8" else REST_SECONDS
+                    adaptive = False
+                    if detailed:
+                        rest, adaptive = review_pacing(size, pace)
                     while batch:
                         try:
                             report("running")
@@ -190,9 +197,7 @@ def run(folder: Path, scenes: dict, minutes: int, smoke: bool, *,
                                 with managed(guard, night_worker, size, detailed) as chat:
                                     while batch:
                                         key, split, path, digest = batch[0]
-                                        rest = LARGE_REST_SECONDS if size == "8" else REST_SECONDS
-                                        session.wait(guard, 2 if pilot else rest,
-                                                     adaptive=detailed and size == "8")
+                                        session.wait(guard, 2 if pilot else rest, adaptive=adaptive)
                                         try:
                                             if terms is None:
                                                 result = facts.extract(chat, scenes[key], split=split)
@@ -249,7 +254,10 @@ def main() -> int:
                                           "review", "resume-review"))
     parser.add_argument("--minutes", type=int, default=360)
     parser.add_argument("--detailed", action="store_true")
+    parser.add_argument("--pace", choices=("day", "night"))
     args = parser.parse_args()
+    if args.pace and (not args.detailed or args.action not in ("review", "resume-review")):
+        parser.error("--pace requires review or resume-review with --detailed")
     if args.detailed and args.action not in ("prepare-review", "review", "resume-review"):
         parser.error("--detailed requires a review action")
     if not 1 <= args.minutes <= 720:
@@ -297,7 +305,7 @@ def main() -> int:
                 if queue.exists() and json.loads(queue.read_bytes())["jobs"] != list(map(list, jobs)):
                     raise Halt("queue_mismatch")
             result = run(folder, scenes, args.minutes, smoke, terms=terms, pilot=pilot,
-                         detailed=args.detailed)
+                         detailed=args.detailed, pace=args.pace or "night")
             print(json.dumps(result))
             return 0 if result["state"].startswith("complete") else 1
     except Halt as exc:

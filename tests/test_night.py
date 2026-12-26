@@ -11,6 +11,15 @@ from app.resources import ResourceError, ResourceLimit, Sample, state
 
 
 class NightTests(unittest.TestCase):
+    def test_day_and_night_timing(self):
+        from app.night_runtime import review_pacing
+        self.assertEqual(review_pacing("4", "day"), (5, False))
+        self.assertEqual(review_pacing("8", "day"), (5, True))
+        self.assertEqual(review_pacing("4", "night"), (15, False))
+        self.assertEqual(review_pacing("8", "night"), (10, False))
+        with self.assertRaises(ValueError):
+            review_pacing("8", "other")
+
     def test_adaptive_8b_rest(self):
         from app.night_runtime import adaptive_rest
         for cpu, gpu, expected in [(54, 47, 2), (55, 47, 3), (54, 48, 3),
