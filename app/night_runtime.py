@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Iterator
 
-from app.resources import Guard, ResourceError, ResourceLimit, Sample, emergency, sample, state
+from app.resources import DEFAULT_GPU_LOAD, Guard, ResourceError, ResourceLimit, Sample, emergency, sample, state
 
 COOL_CPU = 65
 COOL_GPU = 55
@@ -81,6 +81,8 @@ def awake() -> Iterator[None]:
 
 
 class Session:
+    gpu_slow_percent = DEFAULT_GPU_LOAD
+
     def __init__(self, folder: Path, minutes: int):
         if type(minutes) is not int or not 1 <= minutes <= 720:
             raise ValueError("Expected 1 to 720 minutes")
@@ -107,7 +109,7 @@ class Session:
             time.sleep(2)
             reading = sample(0)
             try:
-                mode = state(reading)
+                mode = state(reading, gpu_slow_percent=self.gpu_slow_percent)
             except ResourceLimit as exc:
                 if exc.code != "low_ram":
                     raise

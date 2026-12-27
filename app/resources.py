@@ -91,6 +91,9 @@ def emergency(s: Sample) -> bool:
 
 
 CPU_SLOW_C = 70
+GPU_SLOW_C = 65
+DEFAULT_GPU_LOAD = 60
+RECORDING_GPU_LOAD = 85
 SENSOR_BACKOFF = (.25, .5)
 MAX_AGE = 8
 
@@ -102,7 +105,9 @@ class ResourceLimit(ResourceError):
         super().__init__(code)
 
 
-def state(s: Sample, paused: bool = False) -> str:
+def state(s: Sample, paused: bool = False, *, gpu_slow_percent: int = DEFAULT_GPU_LOAD) -> str:
+    if gpu_slow_percent not in (DEFAULT_GPU_LOAD, RECORDING_GPU_LOAD):
+        raise ValueError("Unknown GPU load threshold")
     if not (0 < s.cpu_c <= 125 and 0 < s.gpu_c <= 125 and 0 <= s.gpu_percent <= 100):
         raise ResourceError("Некорректные показания датчиков.")
     if s.disk_free_mib < 2048:
@@ -113,7 +118,7 @@ def state(s: Sample, paused: bool = False) -> str:
         raise ResourceLimit("low_ram", s)
     if s.cpu_c >= 80 or s.gpu_c >= 70 or (paused and (s.cpu_c > 68 or s.gpu_c > 58)):
         return "pause"
-    if s.cpu_c >= CPU_SLOW_C or s.gpu_c >= 65 or s.gpu_percent > 60:
+    if s.cpu_c >= CPU_SLOW_C or s.gpu_c >= GPU_SLOW_C or s.gpu_percent > gpu_slow_percent:
         return "slow"
     return "ready"
 
@@ -121,7 +126,9 @@ def state(s: Sample, paused: bool = False) -> str:
 class Guard:
     """Poll independently even during native inference. Gate each new work unit."""
     def __init__(self, read: Callable[[], Sample],
-                 observe: Callable[[Sample, str], None] | None = None):
+                 observe: Callable[[Sample, str], None] | None = None, *,
+                 gpu_slow_percent: int = DEFAULT_GPU_LOAD):
+        self.gpu_slow_percent = gpu_slow_percent
         self.read = read
         self.observe = observe
         self.stop = threading.Event()
@@ -158,7 +165,8 @@ class Guard:
         try:
             reading = self._read_fresh()
             cooling = before_model and reading.cpu_c > CPU_SLOW_C
-            mode = state(reading, self.mode == "pause" or cooling)
+            mode = state(reading, self.mode == "pause" or cooling,
+                         gpu_slow_percent=self.gpu_slow_percent)
             with self.lock:
                 if emergency(reading):
                     self.generation += 1
@@ -210,12 +218,12 @@ class Guard:
 
 @contextmanager
 def monitor(profile: str, index: int, *,
-            before_model: bool = False,
+            before_model: bool = False, gpu_slow_percent: int = DEFAULT_GPU_LOAD,
             observe: Callable[[Sample, str], None] | None = None) -> Iterator[Callable[[], None]]:
     if profile == "standard":
         yield unchecked
         return
-    guard = Guard(lambda: sample(index), observe)
+    guard = Guard(lambda: sample(index), observe, gpu_slow_percent=gpu_slow_percent)
     guard.poll(before_model=before_model)
     thread = threading.Thread(target=guard.watch, daemon=True)
     thread.start()
