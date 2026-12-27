@@ -33,6 +33,15 @@ def choice(answer: str) -> str:
     return match[1] if match else "?"
 
 
+def sampled_frames(rgb: bytes, reverse: bool = False) -> list[bytes]:
+    """Same 12 midpoints for both image backends, in presentation order."""
+    size = HEIGHT * WIDTH * 3
+    if len(rgb) != 48 * size:
+        raise ValueError("Expected 48 RGB24 frames")
+    frames = [rgb[i * size:(i + 1) * size] for i in range(2, 48, 4)]
+    return frames[::-1] if reverse else frames
+
+
 def prepare(processor: Any, family: str, rgb: bytes, reverse: bool, prompt: str,
             fps: int = FPS) -> Any:
     if type(fps) is not int or fps not in (4, 8):
@@ -40,6 +49,15 @@ def prepare(processor: Any, family: str, rgb: bytes, reverse: bool, prompt: str,
     count = 6 * fps
     if len(rgb) != count * HEIGHT * WIDTH * 3:
         raise ValueError("Invalid RGB24 video length")
+    if family == "qwen-images":
+        parts = sampled_frames(rgb, reverse)
+        from PIL import Image
+
+        images = [Image.frombytes("RGB", (WIDTH, HEIGHT), part) for part in parts]
+        content = [{"type": "image"} for _ in images] + [{"type": "text", "text": prompt}]
+        text = processor.apply_chat_template([{"role": "user", "content": content}],
+                                             tokenize=False, add_generation_prompt=True)
+        return processor(text=[text], images=images, return_tensors="pt")
     import torch
     from transformers.video_utils import VideoMetadata
 
@@ -71,7 +89,7 @@ def engine(family: str, weights: Path) -> Iterator[Callable]:
     free, total = torch.cuda.mem_get_info()
     torch.cuda.set_per_process_memory_fraction((free - 700 * 1024**2) / total)
     opts = {}
-    if family == "qwen":
+    if family in ("qwen", "qwen-images"):
         opts["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16,
             llm_int8_skip_modules=["lm_head", "visual"])

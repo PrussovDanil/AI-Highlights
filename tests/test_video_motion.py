@@ -5,10 +5,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from app.video_motion import choice, prepare, question, run
+from app.video_motion import HEIGHT, WIDTH, choice, prepare, question, run, sampled_frames
 
 
 class MotionTest(unittest.TestCase):
+    def test_shared_image_sequence(self):
+        rgb = b"".join(bytes([i]) * (WIDTH * HEIGHT * 3) for i in range(48))
+        frames = sampled_frames(rgb)
+        self.assertEqual([f[0] for f in frames], list(range(2, 48, 4)))
+        self.assertEqual(sampled_frames(rgb, True), frames[::-1])
+        with self.assertRaises(ValueError):
+            sampled_frames(rgb[:-1])
+
     def test_prompt_has_no_answer(self):
         self.assertIn("A: one. B: two.", question(["one", "two"]))
         for invalid in ([], ["a"], ["a", " a"], [" ", "b"]):
