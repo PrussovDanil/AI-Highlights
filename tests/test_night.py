@@ -174,6 +174,17 @@ class NightTests(unittest.TestCase):
             calls = lib.kernel32.SetThreadExecutionState.call_args_list
             self.assertEqual([c.args[0] for c in calls], [0x80000001, 0x80000000])
 
+    def test_display_request_only_during_opt_in_batch(self):
+        with patch("app.night_runtime.ctypes.windll", create=True) as lib:
+            change = lib.kernel32.SetThreadExecutionState
+            with self.assertRaises(KeyboardInterrupt), awake(keep_display=True):
+                change.assert_called_once_with(0x80000003)
+                raise KeyboardInterrupt
+            change.assert_called_with(0x80000000)
+            change.return_value = 0
+            with self.assertRaisesRegex(Halt, "sleep_guard"), awake(keep_display=True):
+                self.fail("failed display request must block startup")
+
     def test_stop_while_waiting(self):
         session = Session(self.folder, 1)
         session.last = Sample(66, 56, 0, 4000, 4000, 6000)

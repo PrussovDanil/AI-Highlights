@@ -68,11 +68,15 @@ def exclusive(folder: Path) -> Iterator[None]:
 
 
 @contextmanager
-def awake() -> Iterator[None]:
+def awake(*, keep_display: bool = False) -> Iterator[None]:
+    """Optionally prevent display idle on Modern Standby machines during a batch."""
     if not on_ac():
         raise Halt("no_ac")
     change = ctypes.windll.kernel32.SetThreadExecutionState
-    if not change(0x80000001):  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    flags = 0x80000001  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    if keep_display:
+        flags |= 0x00000002  # ES_DISPLAY_REQUIRED
+    if not change(flags):
         raise Halt("sleep_guard")
     try:
         yield
