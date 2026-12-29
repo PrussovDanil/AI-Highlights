@@ -1,4 +1,4 @@
-"""Private Telegram progress monitor. No incoming ports or computer controls."""
+"""Private outbound Telegram monitor with owner-confirmed test actions."""
 import argparse
 import hmac
 import json
@@ -7,6 +7,7 @@ import time
 
 from app.night_runtime import exclusive
 from app.notify_api import ApiError, Telegram
+from app.notify_control import ACTIONS, Control, busy
 from app.notify_key import protect
 from app.notify_state import render, snapshot, transition
 from app.recording_cache import atomic_json
@@ -17,7 +18,8 @@ PAIR = PRIVATE / "notify-pair.json"
 STATE = PRIVATE / "notify-state.json"
 BUTTONS = {"Статус": "status", "Прогресс": "progress", "Температура": "temperature",
            "Память": "memory", "Проверить связь": "ping", "Помощь": "help"}
-KEYBOARD = {"keyboard": [list(BUTTONS)[i:i+2] for i in range(0, 6, 2)],
+BUTTONS.update({label: action for action, label in ACTIONS.items()})
+KEYBOARD = {"keyboard": [list(BUTTONS)[i:i+2] for i in range(0, len(BUTTONS), 2)],
             "resize_keyboard": True, "is_persistent": True}
 
 
@@ -75,21 +77,54 @@ def reply(cmd: str, folder: Path) -> str:
     if cmd == "ping":
         return "Связь с ноутбуком есть. Уведомления включены."
     if cmd in ("help", "start"):
-        return ("AI Highlights · Только просмотр\n" +
+        return ("AI Highlights · Личный чат\n" +
                 "\n".join(f"/{v} — {k}" for k, v in BUTTONS.items()) +
-                "\n\nОжидание памяти — 10 мин, охлаждение — 5 мин, "
+                "\n\nДля остановки и продолжения нужно подтверждение. "
+                "Ожидание памяти — 10 мин, охлаждение — 5 мин, "
                 "нет прогресса — 15 мин. Остановка и завершение — сразу.")
     try:
         now = time.time()
-        return render(snapshot(folder, now), now, cmd)
+        return render(current(folder, now), now, cmd)
     except (OSError, ValueError, KeyError, TypeError):
         return "Нет данных от обработки. Уведомления включены."
+
+
+def current(folder: Path, now: float) -> dict:
+    data = snapshot(folder, now)
+    if data["mode"] == "manual" and busy():
+        data["mode"] = "stopping"
+    return data
+
+
+def handle(api: Telegram, control: Control, update: dict) -> None:
+    owner = control.owner
+    if "callback_query" in update:
+        query = update["callback_query"]
+        text = control.confirm(query)
+        if text is None:
+            return
+        try:
+            api.call("answerCallbackQuery", callback_query_id=query["id"])
+            api.call("editMessageReplyMarkup", chat_id=owner,
+                     message_id=query["message"]["message_id"], reply_markup={"inline_keyboard": []})
+        except ApiError:
+            pass
+    else:
+        message = update.get("message", {})
+        cmd = command(message, owner)
+        if not cmd:
+            return
+        text = (control.request(api, cmd, message.get("date", 0)) if cmd in ACTIONS
+                else reply(cmd, control.folder))
+    if text:
+        send(api, owner, text)
 
 
 def run(folder: Path) -> None:
     identity = json.loads(protect(OWNER.read_bytes(), decrypt=True))
     api = Telegram()
     owner = identity["owner"]
+    control = Control(folder, owner)
     status = json.loads(STATE.read_bytes()) if STATE.exists() else {}
     offset = max(status.get("offset", 0), identity["offset"])
     if status.get("folder") != folder.name:
@@ -102,18 +137,21 @@ def run(folder: Path) -> None:
                     raise RuntimeError("Bot identity or delivery mode changed")
                 api.call("setMyCommands", scope={"type": "chat", "chat_id": owner},
                          commands=[{"command": v, "description": k} for k, v in BUTTONS.items()])
-                if not status.get("welcome"):
+                if status.get("keyboard") != 2:
                     send(api, owner, "Личный чат подключён.\n"+reply("help", folder))
                     status["welcome"] = True
+                    status["keyboard"] = 2
                     atomic_json(STATE, status)
                 connected = True
                 print("Connected", flush=True)
             now = time.time()
             try:
-                view = snapshot(folder, now)
+                view = current(folder, now)
             except (OSError, KeyError, ValueError, TypeError):
                 view = None
-            if view:
+            if control.failure():
+                send(api, owner, "Продолжение не запустилось. Проверь журнал на ноутбуке.")
+            if view and view["mode"] != "stopping":
                 alert, next_state = transition(view, status.get("alerts", {}), now)
                 if alert:
                     send(api, owner, render(view, now, event=alert))
@@ -121,15 +159,15 @@ def run(folder: Path) -> None:
                 if next_state != status.get("alerts"):
                     status["alerts"] = next_state
                     atomic_json(STATE, status)
-            updates = api.call("getUpdates", timeout=12, offset=offset, allowed_updates=["message"])
+            updates = api.call("getUpdates", timeout=8, offset=offset, allowed_updates=["message", "callback_query"])
             for update in updates:
-                cmd = command(update.get("message", {}), owner)
-                if cmd:
-                    send(api, owner, reply(cmd, folder))
-                    print("Answered", cmd, flush=True)
+                if update["update_id"] < offset:
+                    continue
+                # Persist before side effects so a reconnect cannot repeat an action.
                 offset = update["update_id"] + 1
                 status["offset"] = offset
                 atomic_json(STATE, status)
+                handle(api, control, update)
         except ApiError as exc:
             print("Delivery error", exc.code, flush=True)
             if exc.code in (401, 403, 409):

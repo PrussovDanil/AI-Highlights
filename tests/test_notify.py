@@ -21,7 +21,7 @@ class Notifications(unittest.TestCase):
             self.assertEqual(bot.command(dict(self.message, text=button), 12345), cmd)
         self.assertIsNone(bot.command(self.message, 999))
         for change in [{"chat": {"id": 12345, "type": "group"}}, {"forward_origin": {}},
-                       {"chat": {"id": 42, "type": "private"}}, {"text": "/stop"},
+                       {"chat": {"id": 42, "type": "private"}}, {"text": "/stop now"},
                        {"text": "/start pair"}, {"from": {"is_bot": True, "id": 12345}}]:
             self.assertIsNone(bot.command({**self.message, **change}, 12345))
 
