@@ -29,11 +29,18 @@ const notice=document.querySelector('#notice'), statusLine=document.querySelecto
 function chosen(card,k){
  return [...card.querySelectorAll('[data-key="'+k+'"] [aria-pressed=true]')].map(b=>b.textContent);
 }
+function reviewContext(c){
+ const explicit=chosen(c,'context')[0];
+ if(explicit)return explicit;
+ const marked=c.querySelector('[data-key] [aria-pressed=true]')||c.querySelector('textarea').value.trim();
+ return marked||c.dataset.legacyEnough ? 'Достаточно' : null;
+}
 function update(){
  const rows=[], state={};let marked=0;
  for(const c of cards){
   const id=c.dataset.id, h=chosen(c,'humor'), m=chosen(c,'edit'), t=chosen(c,'types'), k=chosen(c,'context');
   const note=c.querySelector('textarea').value;
+  if(!k.length&&c.dataset.legacyEnough)k.push('Достаточно');
   const cause=chosen(c,'cause');
   const reviewed=Boolean(cause.length || c.dataset.voice==='saved');
   if(reviewed)marked++;
@@ -45,7 +52,7 @@ function update(){
   c.querySelector('.hint').textContent=t.map(x=>x+' — '+definitions[x]).join(' ');
   if(!active)continue;
   rows.push(id+'. '+c.dataset.time+' · юмор '+(h[0]||'–')+' · монтаж '+(m[0]||'–')+
-   ' · тип '+(t.join(', ')||'–')+' · контекст '+(k[0]||'–')+
+   ' · тип '+(t.join(', ')||'–')+' · контекст '+reviewContext(c)+
    (cause.length?' · причина '+cause[0]:'')+
    (note.trim()?' — '+note.trim().replace(/\s+/gu,' '):''));
  }
@@ -63,6 +70,9 @@ let state={};
 try{state=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{}
 for(const c of cards){
  const draft=state[c.dataset.id]||{}, field=c.querySelector('textarea');
+ if(draft.context?.includes('Достаточно')&&!Object.entries(draft).some(
+  ([name,value])=>name!=='context'&&(Array.isArray(value)?value.length:String(value||'').trim())))
+  c.dataset.legacyEnough='1';
  field.value=draft.note||'';field.oninput=update;
  const jump=c.querySelector('.jump');
  if(jump)jump.onclick=()=>{
@@ -76,6 +86,7 @@ for(const c of cards){
   for(const b of g.querySelectorAll('button')){
    b.setAttribute('aria-pressed',String((draft[group]||[]).includes(b.textContent)));
    b.onclick=()=>{
+    delete c.dataset.legacyEnough;
     const was=b.getAttribute('aria-pressed')==='true';
     for(const x of g.querySelectorAll('button')){
      if(group!=='types'||b.textContent==='Без шутки'||x.textContent==='Без шутки')
@@ -172,7 +183,8 @@ def write_page(selection: Path, ids: list[int], target: Path, *, focus_cause: bo
                       '<strong class="tier" aria-live="polite"></strong>',
                       _buttons("types", "Что здесь смешного?", list(TYPES)),
                       '<p class="hint" aria-live="polite"></p>',
-                      _buttons("context", "Хватает ли контекста?", list(CONTEXT)),
+                      _buttons("context", "Изменить границы клипа?", [v for v in CONTEXT if v != "Достаточно"]),
+                      '<small>Если длина подходит, ничего не выбирай.</small>',
                       '</details>' if focus_cause else '',
                       '<label>Пояснение<textarea rows="2" placeholder="Например, это отсылка к прошлому раунду"></textarea></label>',
                       '<div class="voice"><strong>Голосовое пояснение</strong>'

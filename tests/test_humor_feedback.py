@@ -156,3 +156,14 @@ class HumorFeedbackTests(unittest.TestCase):
             self.assertNotIn('Можно обыграть при монтаже', html)
             self.assertIn('Творческий резерв', html)
             self.assertIn('Основная подборка', html)
+            self.assertNotIn('>Достаточно</button>', html)
+            self.assertIn('>Начать раньше</button>', html)
+            self.assertIn('>Продлить</button>', html)
+            self.assertIn("reviewContext(c)", html)
+
+    def test_default_and_archived_missing_context(self):
+        from app.humor_feedback import parse
+        groups = [dict(start=1,end=2),dict(start=3,end=4)]
+        for label, expected in [('Достаточно', 'Достаточно'), ('–', None), ('Продлить', 'Продлить')]:
+            text = HEADER + "\n" + self.row.replace("Начать раньше", label)
+            self.assertEqual(parse(groups, text)[0][7], expected)
