@@ -18,6 +18,7 @@ EARLY_STOP = (78, 69)
 EXTEND_REST = (75, 67)
 RAM_UNLOAD = 1536
 RAM_RELOAD = 5120
+WHISPER_RELOAD_MIB = 4096
 STABLE_SECONDS = 30
 
 
@@ -101,6 +102,11 @@ class Session:
         self.min_ram: int | None = None
         self.memory_waits = 0
 
+    @property
+    def required_ram_mib(self) -> int:
+        """Only the local Whisper ASR stage has a smaller start threshold."""
+        return WHISPER_RELOAD_MIB if self.model == "asr" else RAM_RELOAD
+
     def watch_model(self, reading: Sample, mode: str) -> None:
         if reading.ram_free_mib < RAM_UNLOAD:
             raise ResourceLimit("low_ram", reading)
@@ -119,7 +125,7 @@ class Session:
                     raise
                 mode = "low_ram"
             self.observe(reading, "waiting_ram")
-            if mode != "ready" or reading.ram_free_mib < RAM_RELOAD:
+            if mode != "ready" or reading.ram_free_mib < self.required_ram_mib:
                 stable = None
                 continue
             now = time.monotonic()

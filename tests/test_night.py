@@ -52,6 +52,16 @@ class NightTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["memory_waits"], result["ram_min_mib"]), (2, 1, 1100))
         self.assertEqual(chat.call_count, 3)
 
+    def test_whisper_gate_does_not_lower_unload_or_qwen_limits(self):
+        session = Session(self.folder, 1)
+        session.model = "asr"
+        self.assertEqual(session.required_ram_mib, 4096)
+        with self.assertRaisesRegex(ResourceLimit, "low_ram"):
+            session.watch_model(Sample(50, 44, 0, 4000, 1535, 6000), "ready")
+        for model in ("4", "8", "visual", "", "unknown"):
+            session.model = model
+            self.assertEqual(session.required_ram_mib, 5120)
+
     def test_memory_recovery_stability_and_stop(self):
         session = Session(self.folder, 1)
         low = Sample(55, 44, 0, 4000, 800, 6000)
