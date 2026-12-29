@@ -54,7 +54,20 @@ def review_batch(ranked: list[dict], limit: int = 20) -> list[dict]:
     return page
 
 
-def game_peaks(events: list[dict], motion: list[float], db: list[float]) -> list[dict]:
+def game_floor(levels: Sequence[float]) -> float:
+    """85th percentile of active second medians, bounded for silence and loud games."""
+    import numpy as np
+    values = np.asarray(levels, dtype=float)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise ValueError("Invalid game levels")
+    active = values[values > -80]
+    if len(active) < 30:
+        return -32.0
+    return float(np.clip(np.percentile(active, 85), -60, -32))
+
+
+def game_peaks(events: list[dict], motion: list[float], db: list[float], *,
+               adaptive: bool = False) -> list[dict]:
     """Detect coincident changes in 10 Hz movement and game loudness."""
     import numpy as np
 
@@ -62,6 +75,8 @@ def game_peaks(events: list[dict], motion: list[float], db: list[float]) -> list
         raise ValueError("Motion and sound durations differ")
     n = min(len(motion),len(db))//10
     m,a = [np.median(np.array(v[:n*10]).reshape(n,10),axis=1) for v in (motion,db)]
+    floor = game_floor(a) if adaptive else -32.0
+    background = max(-80.0, floor - 23)
     sounds = np.zeros(n, dtype=int)
     for e in events:
         if e['role']=='game' and e['category'] in ('gunfire','explosion','impact') and 0<=e['peak']<n:
@@ -71,10 +86,10 @@ def game_peaks(events: list[dict], motion: list[float], db: list[float]) -> list
         if not sounds[t-1:t+2].any():
             continue
         peak = slice(t-1,t+2)
-        if m[peak].mean()<19 or a[peak].mean() < -32:
+        if m[peak].mean()<19 or a[peak].mean() < floor:
             continue
         before,after = slice(t-10,t-4),slice(t+3,t+8)
-        if min(m[before].mean(),m[after].mean())<3 or min(a[before].mean(),a[after].mean()) < -55:
+        if min(m[before].mean(),m[after].mean())<3 or min(a[before].mean(),a[after].mean()) < background:
             continue
         dm = m[peak].mean()-max(m[before].mean(),m[after].mean())
         da = a[peak].mean()-max(a[before].mean(),a[after].mean())
