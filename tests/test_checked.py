@@ -1,0 +1,46 @@
+import contextlib
+import io
+import unittest
+from unittest.mock import patch
+
+from app import checked
+
+
+class CompletionTests(unittest.TestCase):
+    def test_results(self):
+        for result, status in [(0, "Завершено"), (7, "Ошибка"), (130, "Остановлено")]:
+            with self.subTest(result=result), patch.object(checked, "OWNER"), patch.object(
+                checked, "protect", return_value=b'{"owner":11,"bot":22}'
+            ), patch.object(checked, "Telegram") as client, patch.object(checked.subprocess, "run") as run:
+                api = client.return_value
+                api.call.return_value = {"id": 22}
+                if result == 130:
+                    run.side_effect = KeyboardInterrupt
+                run.return_value.returncode = result
+                self.assertEqual(checked.main(["unittest", "private-path"]), result)
+                self.assertEqual(api.call.call_count, 2)
+                sent = api.call.call_args
+                self.assertEqual(sent.args, ("sendMessage",))
+                self.assertEqual(sent.kwargs["chat_id"], 11)
+                self.assertTrue(sent.kwargs["protect_content"])
+                self.assertIn(status, sent.kwargs["text"])
+                self.assertNotIn("private-path", sent.kwargs["text"])
+                self.assertEqual(run.call_args.kwargs["env"]["AIH_CHECKED"], "1")
+
+    def test_binding_mismatch(self):
+        with patch.object(checked, "OWNER"), patch.object(
+            checked, "protect", return_value=b'{"owner":11,"bot":22}'
+        ), patch.object(checked, "Telegram") as client, contextlib.redirect_stderr(io.StringIO()):
+            client.return_value.call.return_value = {"id": 23}
+            self.assertFalse(checked.notify("test", 0, 5))
+            client.return_value.call.assert_called_once_with("getMe")
+
+    def test_unavailable(self):
+        with patch.object(checked, "OWNER") as owner, patch.object(
+            checked.subprocess, "run"
+        ) as run, contextlib.redirect_stderr(io.StringIO()) as errors:
+            owner.read_bytes.side_effect = OSError("sensitive")
+            run.return_value.returncode = 0
+            self.assertEqual(checked.main(["pip", "check"]), 0)
+            self.assertNotIn("sensitive", errors.getvalue())
+            self.assertIn("Telegram", errors.getvalue())
