@@ -1,4 +1,4 @@
-"""Run a Python module and notify the paired owner once per invocation."""
+"""Notify the paired owner only for named experiment runs."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ from app.notify_api import Telegram
 from app.notify_key import protect
 
 OWNER = Path("secrets/notify-owner.dpapi")
-LABELS = {"unittest": "Тесты", "pip": "Проверка зависимостей",
+LABELS = {"workspace.dialogue20": "Поиск смешных диалогов",
           "workspace.gap20": "Проверка пропусков"}
 
 
@@ -34,7 +34,7 @@ def notify(label: str, code: int, seconds: float) -> bool:
 def main(args: list[str]) -> int:
     if not args:
         raise SystemExit("Укажите модуль и аргументы")
-    label = LABELS.get(args[0], "Проверка проекта")
+    label = LABELS.get(args[0]) if args[1:] == ["run"] else None
     started = time.monotonic()
     code = 1
     try:
@@ -43,7 +43,8 @@ def main(args: list[str]) -> int:
     except KeyboardInterrupt:
         code = 130
     finally:
-        notify(label, code, time.monotonic() - started)
+        if label:
+            notify(label, code, time.monotonic() - started)
     return code
 
 

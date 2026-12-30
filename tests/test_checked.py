@@ -7,6 +7,15 @@ from app import checked
 
 
 class CompletionTests(unittest.TestCase):
+    def test_silent_commands(self):
+        with patch.object(checked, "notify") as send, patch.object(checked.subprocess, "run") as run:
+            for args in (["unittest"], ["pip", "check"], ["other", "run"],
+                         ["workspace.dialogue20", "plan"], ["workspace.gap20", "plan"]):
+                for code in (0, 1):
+                    run.return_value.returncode = code
+                    self.assertEqual(checked.main(args), code)
+            send.assert_not_called()
+
     def test_results(self):
         for result, status in [(0, "Завершено"), (7, "Ошибка"), (130, "Остановлено")]:
             with self.subTest(result=result), patch.object(checked, "OWNER"), patch.object(
@@ -17,14 +26,14 @@ class CompletionTests(unittest.TestCase):
                 if result == 130:
                     run.side_effect = KeyboardInterrupt
                 run.return_value.returncode = result
-                self.assertEqual(checked.main(["unittest", "private-path"]), result)
+                self.assertEqual(checked.main(["workspace.dialogue20", "run"]), result)
                 self.assertEqual(api.call.call_count, 2)
                 sent = api.call.call_args
                 self.assertEqual(sent.args, ("sendMessage",))
                 self.assertEqual(sent.kwargs["chat_id"], 11)
                 self.assertTrue(sent.kwargs["protect_content"])
                 self.assertIn(status, sent.kwargs["text"])
-                self.assertNotIn("private-path", sent.kwargs["text"])
+                self.assertIn("Поиск смешных диалогов", sent.kwargs["text"])
                 self.assertEqual(run.call_args.kwargs["env"]["AIH_CHECKED"], "1")
 
     def test_binding_mismatch(self):
@@ -41,6 +50,6 @@ class CompletionTests(unittest.TestCase):
         ) as run, contextlib.redirect_stderr(io.StringIO()) as errors:
             owner.read_bytes.side_effect = OSError("sensitive")
             run.return_value.returncode = 0
-            self.assertEqual(checked.main(["pip", "check"]), 0)
+            self.assertEqual(checked.main(["workspace.gap20", "run"]), 0)
             self.assertNotIn("sensitive", errors.getvalue())
             self.assertIn("Telegram", errors.getvalue())
