@@ -7,6 +7,19 @@ from app import checked
 
 
 class CompletionTests(unittest.TestCase):
+    def test_offer_only_after_success(self):
+        with patch.object(checked, "OWNER"), patch.object(
+            checked, "protect", return_value=b'{"owner":11,"bot":22}'
+        ), patch.object(checked, "Telegram") as client, patch("app.review_offer.offer") as offer:
+            api = client.return_value
+            api.call.return_value = {"id": 22}
+            offer.return_value = {"reply_markup": {"inline_keyboard": []}}
+            checked.notify("demo", 1, 2, "workspace.gap20", 42)
+            offer.assert_not_called()
+            checked.notify("demo", 0, 2, "workspace.gap20", 42)
+            offer.assert_called_once_with("workspace.gap20", 42, 11, 22)
+            self.assertIn("reply_markup", api.call.call_args.kwargs)
+
     def test_silent_commands(self):
         with patch.object(checked, "notify") as send, patch.object(checked.subprocess, "run") as run:
             for args in (["unittest"], ["pip", "check"], ["other", "run"],

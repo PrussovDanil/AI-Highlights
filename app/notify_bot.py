@@ -9,6 +9,7 @@ from app.night_runtime import exclusive
 from app.notify_api import ApiError, Telegram
 from app.notify_control import ACTIONS, Control, busy
 from app.notify_key import protect
+from app.notify_review import Review
 from app.notify_state import render, snapshot, transition
 from app.recording_cache import atomic_json
 
@@ -125,6 +126,7 @@ def run(folder: Path) -> None:
     api = Telegram()
     owner = identity["owner"]
     control = Control(folder, owner)
+    review = Review(api, owner, identity["bot"])
     status = json.loads(STATE.read_bytes()) if STATE.exists() else {}
     offset = max(status.get("offset", 0), identity["offset"])
     if status.get("folder") != folder.name:
@@ -144,6 +146,7 @@ def run(folder: Path) -> None:
                     atomic_json(STATE, status)
                 connected = True
                 print("Connected", flush=True)
+            review.resume()
             now = time.time()
             try:
                 view = current(folder, now)
@@ -167,7 +170,9 @@ def run(folder: Path) -> None:
                 offset = update["update_id"] + 1
                 status["offset"] = offset
                 atomic_json(STATE, status)
-                handle(api, control, update)
+                msg = update.get("message", {})
+                if command(msg, owner) or not review.handle(update, private_id(msg) == owner):
+                    handle(api, control, update)
         except ApiError as exc:
             print("Delivery error", exc.code, flush=True)
             if exc.code in (401, 403, 409):
