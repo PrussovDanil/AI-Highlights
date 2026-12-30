@@ -6,25 +6,28 @@ import subprocess
 import sys
 import time
 
+from app import experiments
 from app.notify_api import Telegram
 from app.notify_key import protect
 
 OWNER = Path("secrets/notify-owner.dpapi")
-LABELS = {"workspace.dialogue20": "Поиск смешных диалогов",
-          "workspace.laugh20": "Проверка срабатываний смеха",
-          "workspace.gap20": "Проверка пропусков"}
+LABELS = {k: v["title"] for k, v in experiments.DEFAULTS.items()}
 LAUNCH = Path("workspace/last-review-launch.json")
 
 
 def record_launch(module: str, since: int) -> None:
-    from app.recording_cache import atomic_json
     try:
-        atomic_json(LAUNCH, {"module": module, "started": since / 1e9})
-    except OSError:
+        experiments.record(module, since, LAUNCH)
+    except (OSError, ValueError):
         print("Не удалось сохранить время запуска.", file=sys.stderr)
 
 
 def notify(label: str, code: int, seconds: float, module: str = "", since: int = 0) -> bool:
+    try:
+        if since:
+            experiments.finish(module, since, code, seconds)
+    except (OSError, ValueError, KeyError):
+        print("Не удалось обновить историю.", file=sys.stderr)
     try:
         identity = json.loads(protect(OWNER.read_bytes(), decrypt=True))
         owner = identity["owner"]
@@ -35,7 +38,10 @@ def notify(label: str, code: int, seconds: float, module: str = "", since: int =
                   (130, -1073741510, 3221225786) else f"❌ Ошибка (код {code})")
         text = f"AI Highlights · {label}\n{status} · {int(seconds)//60} мин {int(seconds)%60} с"
         extra = {}
-        if code == 0 and module in LABELS and since:
+        if since:
+            from app.notify_state import local_time
+            text += f"\nЗапуск · {local_time(since/1e9)}"
+        if code == 0 and module and since:
             from app.review_offer import offer
             try:
                 extra = offer(module, since, owner, identity["bot"])
@@ -51,7 +57,12 @@ def notify(label: str, code: int, seconds: float, module: str = "", since: int =
 def main(args: list[str]) -> int:
     if not args:
         raise SystemExit("Укажите модуль и аргументы")
-    label = LABELS.get(args[0]) if args[1:] == ["run"] else None
+    try:
+        spec = experiments.definition(args[0]) if args[1:] == ["run"] else None
+    except (OSError, ValueError):
+        print("Ошибка описания эксперимента. Уведомления отключены.", file=sys.stderr)
+        spec = None
+    label = spec["title"] if spec else None
     started = time.monotonic()
     since = time.time_ns()
     if label:

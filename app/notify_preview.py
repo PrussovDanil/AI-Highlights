@@ -3,12 +3,32 @@ import json
 from pathlib import Path
 import time
 
-from app import checked, review_offer
+from app import checked, experiments, review_offer
 from app.notify_state import local_time, tail
 from app.recording_cache import signature
 
-EMOTION = "workspace.emotion20"
 
+def eta(done: int, total: int, seconds: float) -> str:
+    if done < 2 or total <= done or seconds <= 0:
+        return ""
+    minutes = max(1, round((total-done)*seconds/done/60))
+    return f"Осталось примерно {minutes} мин"
+
+
+def counters(root: Path, stamp: float, cmd: str) -> str:
+    progress = root/"progress.json"
+    lines = []
+    if progress.exists() and progress.stat().st_mtime >= stamp and cmd in ("status", "progress"):
+        data = json.loads(progress.read_bytes())
+        done, total = data["done"], data["total"]
+        if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+            lines.append(f"Выполнено {done}/{total} · {100*done//total}%")
+            initial = data.get("initial", 0)
+            if type(initial) is int and 0 <= initial <= done:
+                lines.append(eta(done-initial, total-initial, progress.stat().st_mtime-stamp))
+    if cmd != "progress":
+        lines.extend(sensors(root, stamp, time.time(), cmd))
+    return "\n".join(filter(None, lines)) or "Нет данных текущей подборки."
 
 def details(cmd: str, now: float, stamp: float, paths: list[Path]) -> str:
     if len(paths) != 1:
@@ -26,8 +46,19 @@ def details(cmd: str, now: float, stamp: float, paths: list[Path]) -> str:
     if cmd in ("progress", "status"):
         lines.append("Подборка готова" if ready else "Подготовка превью")
         lines.append(f"Превью {count}/{total} · {100*count//total}%")
-    if cmd == "progress":
-        return "\n".join(lines)
+        times = [p.stat().st_mtime for p in (folder/f"{i:02}.mp4" for i in range(1, total+1))
+                 if p.exists() and p.stat().st_mtime >= stamp]
+        if times and not ready:
+            estimate = eta(len(times), len(times)+total-count, max(times)-stamp)
+            if estimate:
+                lines.append(estimate)
+    if cmd != "progress":
+        lines.extend(sensors(folder, stamp, now, cmd))
+    return "\n".join(lines)
+
+
+def sensors(folder: Path, stamp: float, now: float, cmd: str) -> list[str]:
+    lines = []
     samples = tail(folder/"samples.jsonl")
     sample = samples[-1] if samples else {}
     t = sample.get("t", 0)
@@ -39,13 +70,15 @@ def details(cmd: str, now: float, stamp: float, paths: list[Path]) -> str:
             if sample.get("gpu_percent") is not None:
                 lines.append(f"Загрузка GPU {sample['gpu_percent']}%")
         lines.append(f"Последний замер · {local_time(t)}")
-    elif not lines:
+    elif cmd != "status":
         lines.append("Нет замеров этого запуска.")
-    return "\n".join(lines)
+    return lines
 
 
 def preview_reply(cmd: str) -> str:
     roots = review_offer.ROOTS
+    result = ""
+    root = None
     try:
         legacy = not checked.LAUNCH.exists()
         if legacy:
@@ -54,15 +87,25 @@ def preview_reply(cmd: str) -> str:
             if not plans:
                 return ""
             stamp, module, path = max(plans)
+            label = checked.LABELS[module]
             paths = [path]
         else:
             data = json.loads(checked.LAUNCH.read_bytes())
             module, stamp = data["module"], data["started"]
-            storage = "workspace.gap20" if module == EMOTION else module
-            root = Path("workspace")/roots[storage]
+            spec = experiments.validate(data["spec"]) if "spec" in data else experiments.definition(module)
+            if not spec:
+                return ""
+            label = spec["title"]
+            root = Path("workspace")/roots.get(module, spec["root"])
+            if type(data.get("run")) is int:
+                run = experiments.run_path(data["run"])
+                if run.exists():
+                    code = json.loads(run.read_bytes()).get("code")
+                    if code is not None:
+                        result = ("Завершено" if not code else "Остановлено" if code in
+                                  (130, -1073741510, 3221225786) else f"Ошибка (код {code})")
             paths = [p for p in root.glob("*/plan.json") if p.stat().st_mtime >= stamp
                      and ("selection" not in data or data["selection"] == p.parent.name)]
-        label = "Эмоциональные реакции без меток смеха" if module == EMOTION else checked.LABELS[module]
         if not local_time(stamp):
             return ""
     except (OSError, ValueError, KeyError, TypeError):
@@ -73,6 +116,17 @@ def preview_reply(cmd: str) -> str:
             header += "По времени записи плана · "
         header += f"{local_time(stamp)} (время ПК)\n"
     try:
-        return header + details(cmd, time.time(), stamp, paths)
+        if result and cmd in ("status", "progress"):
+            header += result + "\n"
+        if not paths and root:
+            content = counters(root, stamp, cmd)
+            if result and content == "Нет данных текущей подборки.":
+                return header.strip()
+        else:
+            content = details(cmd, time.time(), stamp, paths)
+        if result:
+            content = "\n".join(line for line in content.splitlines()
+                                 if not line.startswith(("Осталось примерно", "Подготовка превью")))
+        return header + content
     except (OSError, ValueError, KeyError, TypeError):
         return header + "Нет данных текущей подборки."

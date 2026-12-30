@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from app import checked, notify_bot as bot
+from app import checked, experiments, notify_bot as bot
 from app.notify_state import render, snapshot, transition
 
 
@@ -15,7 +15,7 @@ class Notifications(unittest.TestCase):
         key = signature(rows)[:20]
         folder = self.root/key
         with patch.object(checked, "LAUNCH", self.root/"launch.json"), patch(
-                "app.review_offer.ROOTS", {"workspace.gap20": str(self.root.resolve())}), patch.object(
+                "app.review_offer.ROOTS", {"workspace.emotion20": str(self.root.resolve())}), patch.object(
                     bot, "current", side_effect=AssertionError("old monitor")):
             atomic_json(checked.LAUNCH, dict(module="workspace.emotion20", started=100, selection=key))
             atomic_json(self.root/"old"/"plan.json", [])
@@ -64,6 +64,7 @@ class Notifications(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(experiments, "RUNS", self.root/"runs"))
         self.message = {"from": {"id": 12345, "is_bot": False},
                         "chat": {"id": 12345, "type": "private"}, "text": "/status"}
 

@@ -3,16 +3,20 @@ import json
 import re
 from pathlib import Path
 
+from app import experiments, notify_menu
 from app.notify_api import ApiError, Telegram
 from app.recording_cache import atomic_json, signature
 from app.review_offer import ACTIVE, clip, collection
 
 SCORES = tuple(map(str, range(1, 11)))
-LAUGH = {"1": "Есть смех", "2": "Нет смеха", "3": "Не уверен"}
+
+
+def config(state: dict) -> dict:
+    return state.get("spec") or experiments.DEFAULTS[state["module"]]
 
 
 def choices(state: dict) -> dict[str, str]:
-    return LAUGH if state["module"] == "workspace.laugh20" else {s: s for s in SCORES}
+    return {str(i): label for i, label in enumerate(config(state).get("options", SCORES), 1)}
 
 
 class Review:
@@ -63,10 +67,10 @@ class Review:
                        "1–4 мимо · 5 резерв · 6–10 в монтаж\n"
                        "Нажми кнопку или отправь число.")
             options = choices(state)
-            if options == LAUGH:
-                caption = (f"🎧 Фрагмент {i+1} из {total} · одна дорожка\n"
-                           "Слышен ли смех около 4-й секунды? Даже короткий смешок считается.\n"
-                           "1 — есть смех, 2 — нет, 3 — не уверен.")
+            spec = config(state)
+            if "options" in spec:
+                caption = (f"🎬 Фрагмент {i+1} из {total} · {spec['title']}\n{spec['question']}\n"
+                           + " · ".join(f"{k} — {v}" for k, v in options.items()))
             if row["answer"]:
                 caption += f"\nТекущий ответ · {options[row['answer']]}"
             if row["note"]:
@@ -76,7 +80,7 @@ class Review:
                 return dict(text=label, callback_data="rate:"+action)
 
             keys = [[button(s, s) for s in part] for part in (SCORES[:5], SCORES[5:])]
-            if options == LAUGH:
+            if "options" in spec:
                 keys = [[button(label, key)] for key, label in options.items()]
             keys.append([button("💬 Комментарий", "note"), button("Пропустить →", "skip")])
             if i:
@@ -94,7 +98,7 @@ class Review:
                     result = self.send(caption, reply_parameters={"message_id": source},
                                        reply_markup=markup)
             else:
-                path = clip(collection(state["module"], state["selection"]), i)
+                path = clip(collection(state["module"], state["selection"], spec), i)
                 if path.stat().st_size != state["sizes"][i]:
                     raise ValueError("Changed preview")
                 result = self.api.video(self.owner, path, caption, markup)
@@ -108,17 +112,33 @@ class Review:
         if state and state["pending"]:
             self.show(state)
 
+    def menu(self, cmd: str, offset: int = 0) -> None:
+        if cmd == "history":
+            self.send(notify_menu.history(self.active.parent, self.owner, self.bot))
+            return
+        if cmd == "review":
+            state = self.load()
+            if state and state["index"] < len(state["answers"]):
+                self.show(state)
+                return
+        self.send(**notify_menu.catalog(self.active.parent, self.owner, self.bot, offset))
+
     def handle(self, update: dict, private: bool) -> bool:
         query = update.get("callback_query")
         if query:
             data = query.get("data", "")
-            if not data.startswith(("rate:", "review:")):
+            if not data.startswith(("rate:", "review:", "queue:")):
                 return False
             msg = query.get("message", {})
             chat = msg.get("chat", {})
             sender = query.get("from", {})
             if (sender.get("id") != self.owner or sender.get("is_bot") is not False
                     or chat.get("type") != "private" or chat.get("id") != self.owner):
+                return True
+            if data.startswith("queue:"):
+                if re.fullmatch(r"queue:[0-9]{1,6}", data):
+                    self.api.call("answerCallbackQuery", callback_query_id=query["id"])
+                    self.menu("queue", int(data[6:]))
                 return True
             if data.startswith("review:"):
                 selected = self.load(data[7:])
@@ -181,8 +201,7 @@ class Review:
                 return True
             elif action not in options:
                 if action.isdecimal():
-                    self.send("1 — есть смех, 2 — нет, 3 — не уверен." if options == LAUGH
-                              else "Оценка должна быть от 1 до 10.")
+                    self.send(f"Выбери кнопку или отправь число от 1 до {len(options)}.")
                     return True
                 return False
         if action == "note":

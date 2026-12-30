@@ -20,6 +20,8 @@ PAIR = PRIVATE / "notify-pair.json"
 STATE = PRIVATE / "notify-state.json"
 BUTTONS = {"Статус": "status", "Прогресс": "progress", "Температура": "temperature",
            "Память": "memory", "Проверить связь": "ping", "Помощь": "help"}
+BUTTONS.update({"Ожидают оценки": "queue", "Продолжить оценку": "review",
+                "История тестов": "history"})
 BUTTONS.update({label: action for action, label in ACTIONS.items()})
 KEYBOARD = {"keyboard": [list(BUTTONS)[i:i+2] for i in range(0, len(BUTTONS), 2)],
             "resize_keyboard": True, "is_persistent": True}
@@ -143,10 +145,11 @@ def run(folder: Path) -> None:
                     raise RuntimeError("Bot identity or delivery mode changed")
                 api.call("setMyCommands", scope={"type": "chat", "chat_id": owner},
                          commands=[{"command": v, "description": k} for k, v in BUTTONS.items()])
-                if status.get("keyboard") != 2:
-                    send(api, owner, "Личный чат подключён.\n"+reply("help", folder))
+                if status.get("keyboard") != 3:
+                    send(api, owner, "Меню оценок подключено.\n/queue — ожидают оценки\n"
+                         "/review — продолжить оценку\n/history — история тестов\n/help — все команды")
                     status["welcome"] = True
-                    status["keyboard"] = 2
+                    status["keyboard"] = 3
                     atomic_json(STATE, status)
                 connected = True
                 print("Connected", flush=True)
@@ -175,7 +178,10 @@ def run(folder: Path) -> None:
                 status["offset"] = offset
                 atomic_json(STATE, status)
                 msg = update.get("message", {})
-                if command(msg, owner) or not review.handle(update, private_id(msg) == owner):
+                cmd = command(msg, owner)
+                if cmd in ("queue", "review", "history"):
+                    review.menu(cmd)
+                elif cmd or not review.handle(update, private_id(msg) == owner):
                     handle(api, control, update)
         except ApiError as exc:
             print("Delivery error", exc.code, flush=True)
