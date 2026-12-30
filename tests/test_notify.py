@@ -9,6 +9,31 @@ from app.notify_state import render, snapshot, transition
 
 
 class Notifications(unittest.TestCase):
+    def test_launch_in_status_only(self):
+        from datetime import datetime
+        stamp = datetime(2026, 1, 8, 13, 2, 3)
+        with patch.object(bot.checked, "LAUNCH", self.root/"launch.json"):
+            bot.checked.record_launch("workspace.dialogue20", int(stamp.timestamp()) * 10**9)
+            self.assertIn("08.01.2026 13:02:03", bot.reply("status", self.root))
+            self.assertNotIn("08.01.2026", bot.reply("progress", self.root))
+            bot.checked.LAUNCH.write_text("invalid")
+            self.assertNotIn("Последний запуск", bot.reply("status", self.root))
+
+    def test_legacy_plan_time(self):
+        with patch.object(bot.checked, "LAUNCH", self.root/"missing"), patch(
+                "app.review_offer.ROOTS", {"workspace.gap20": str(self.root.resolve())}):
+            sub = self.root/"one"
+            sub.mkdir()
+            (sub/"plan.json").touch()
+            self.assertIn("По времени записи плана", bot.launch_line())
+
+    def test_progress_timestamp_is_not_start(self):
+        progress = self.root/"progress.json"
+        for t in (110, 120):
+            progress.write_text(json.dumps(dict(stage="1/9", done=1, total=5, t=t)))
+            (self.root/"samples.jsonl").write_text(json.dumps(dict(t=t, state="ready", run_started=100)))
+            self.assertEqual(snapshot(self.root, 121)["run_started"], 100)
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.message = {"from": {"id": 12345, "is_bot": False},

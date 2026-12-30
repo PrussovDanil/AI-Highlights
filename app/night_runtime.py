@@ -92,6 +92,7 @@ class Session:
         if type(minutes) is not int or not 1 <= minutes <= 720:
             raise ValueError("Expected 1 to 720 minutes")
         self.folder = folder
+        self.run_started = time.time()
         self.deadline = time.monotonic() + minutes * 60
         self.last: Sample | None = None
         self.peak_cpu = self.peak_gpu = self.pauses = 0
@@ -150,7 +151,8 @@ class Session:
         self.pauses += int(mode == "pause" and self.previous != mode)
         self.previous = mode
         with (self.folder / "samples.jsonl").open("a", encoding="utf8") as log:
-            record = dict(t=time.time(), model=self.model, state=mode, **asdict(sample))
+            record = dict(t=time.time(), run_started=self.run_started,
+                          model=self.model, state=mode, **asdict(sample))
             print(json.dumps(record), file=log)
         try:
             if emergency(sample):

@@ -1,5 +1,6 @@
 """Read technical counters only. Never send source names or log text."""
 from pathlib import Path
+from datetime import datetime
 import json
 from app.night_runtime import RAM_RELOAD, WHISPER_RELOAD_MIB
 
@@ -30,12 +31,22 @@ def tail(path: Path) -> list[dict]:
         return rows
 
 
+def local_time(stamp: object) -> str:
+    if type(stamp) not in (float, int) or stamp <= 0:
+        return ""
+    try:
+        return datetime.fromtimestamp(stamp).strftime("%d.%m.%Y %H:%M:%S")
+    except (ValueError, OSError, OverflowError):
+        return ""
+
+
 def snapshot(folder: Path, now: float) -> dict:
     progress = json.loads((folder / "progress.json").read_bytes())
     index = int(progress["stage"].split("/")[0])
     if not 1 <= index <= len(STAGES):
         raise ValueError("Unexpected stage")
     samples = tail(folder / "samples.jsonl")
+    started = progress.get("run_started") or (samples[-1].get("run_started") if samples else None)
     cooling = tail(folder / "cooling.jsonl")
     if cooling and (not samples or cooling[-1]["t"] > samples[-1]["t"]):
         samples = cooling
@@ -67,6 +78,7 @@ def snapshot(folder: Path, now: float) -> dict:
     if mode == "stale":
         since = stamp
     return dict(stage=index, done=int(progress["done"]), total=int(progress["total"]),
+                run_started=started,
                 mode=mode, since=since, stamp=stamp, limit=limit, ram=latest.get("ram_free_mib"),
                 cpu=latest.get("cpu_c", latest.get("cpu")), gpu=latest.get("gpu_c", latest.get("gpu")),
                 load=latest.get("gpu_percent"), elapsed=max(0, int(now-progress["t"])))
@@ -93,6 +105,10 @@ def render(s: dict, now: float, command: str = "status", event: str = "") -> str
     stage, mode = s["stage"], s["mode"]
     title = LABELS[event or mode]
     lines = [f"AI Highlights · {title}", f"{stage}/9 · {STAGES[stage-1]}"]
+    if command == "status" and not event:
+        start = local_time(s.get("run_started"))
+        if start:
+            lines.append(f"Запуск обработки · {start}")
     if event == "start" and mode != "active":
         lines.append(LABELS[mode])
     if command in ("status", "progress"):

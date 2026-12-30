@@ -12,6 +12,15 @@ from app.notify_key import protect
 OWNER = Path("secrets/notify-owner.dpapi")
 LABELS = {"workspace.dialogue20": "Поиск смешных диалогов",
           "workspace.gap20": "Проверка пропусков"}
+LAUNCH = Path("workspace/last-review-launch.json")
+
+
+def record_launch(module: str, since: int) -> None:
+    from app.recording_cache import atomic_json
+    try:
+        atomic_json(LAUNCH, {"module": module, "started": since / 1e9})
+    except OSError:
+        print("Не удалось сохранить время запуска.", file=sys.stderr)
 
 
 def notify(label: str, code: int, seconds: float, module: str = "", since: int = 0) -> bool:
@@ -44,6 +53,8 @@ def main(args: list[str]) -> int:
     label = LABELS.get(args[0]) if args[1:] == ["run"] else None
     started = time.monotonic()
     since = time.time_ns()
+    if label:
+        record_launch(args[0], since)
     code = 1
     try:
         code = subprocess.run([sys.executable, "-B", "-X", "utf8", "-m", *args],

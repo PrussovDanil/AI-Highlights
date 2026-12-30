@@ -7,6 +7,9 @@ from app import checked
 
 
 class CompletionTests(unittest.TestCase):
+    def setUp(self):
+        self.record = self.enterContext(patch.object(checked, "record_launch"))
+
     def test_offer_only_after_success(self):
         with patch.object(checked, "OWNER"), patch.object(
             checked, "protect", return_value=b'{"owner":11,"bot":22}'
@@ -28,6 +31,7 @@ class CompletionTests(unittest.TestCase):
                     run.return_value.returncode = code
                     self.assertEqual(checked.main(args), code)
             send.assert_not_called()
+            self.record.assert_not_called()
 
     def test_results(self):
         for result, status in [(0, "Завершено"), (7, "Ошибка"), (130, "Остановлено")]:
