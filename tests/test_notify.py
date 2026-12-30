@@ -4,28 +4,56 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from app import notify_bot as bot
+from app import checked, notify_bot as bot
 from app.notify_state import render, snapshot, transition
 
 
 class Notifications(unittest.TestCase):
+    def test_preview_does_not_mix_old_monitor_or_old_samples(self):
+        from app.recording_cache import atomic_json, signature
+        rows = [{"n": 1}, {"n": 2}]
+        key = signature(rows)[:20]
+        folder = self.root/key
+        with patch.object(checked, "LAUNCH", self.root/"launch.json"), patch(
+                "app.review_offer.ROOTS", {"workspace.gap20": str(self.root.resolve())}), patch.object(
+                    bot, "current", side_effect=AssertionError("old monitor")):
+            atomic_json(checked.LAUNCH, dict(module="workspace.emotion20", started=100, selection=key))
+            atomic_json(self.root/"old"/"plan.json", [])
+            self.assertIn("Нет данных", bot.reply("status", self.root))
+            atomic_json(folder/"plan.json", rows)
+            (folder/"01.mp4").touch()
+            samples = folder/"samples.jsonl"
+            samples.write_text(json.dumps(dict(t=99, cpu_c=90)))
+            text = bot.reply("status", self.root)
+            self.assertIn("Эмоциональные реакции", text)
+            self.assertIn("1/2", text)
+            self.assertNotIn("90 °C", text)
+            self.assertNotIn("готова", text)
+            samples.write_text(json.dumps(dict(t=101, cpu_c=55, gpu_c=40, ram_free_mib=4000)))
+            self.assertIn("55 °C", bot.reply("temperature", self.root))
+            self.assertIn("4000", bot.reply("memory", self.root))
+            (folder/"02.mp4").touch()
+            self.assertNotIn("готова", bot.reply("progress", self.root))
+            (folder/"review.html").touch()
+            self.assertIn("готова", bot.reply("progress", self.root))
+
     def test_launch_in_status_only(self):
         from datetime import datetime
         stamp = datetime(2026, 1, 8, 13, 2, 3)
-        with patch.object(bot.checked, "LAUNCH", self.root/"launch.json"):
-            bot.checked.record_launch("workspace.dialogue20", int(stamp.timestamp()) * 10**9)
+        with patch.object(checked, "LAUNCH", self.root/"launch.json"):
+            checked.record_launch("workspace.dialogue20", int(stamp.timestamp()) * 10**9)
             self.assertIn("08.01.2026 13:02:03", bot.reply("status", self.root))
             self.assertNotIn("08.01.2026", bot.reply("progress", self.root))
-            bot.checked.LAUNCH.write_text("invalid")
+            checked.LAUNCH.write_text("invalid")
             self.assertNotIn("Последний запуск", bot.reply("status", self.root))
 
     def test_legacy_plan_time(self):
-        with patch.object(bot.checked, "LAUNCH", self.root/"missing"), patch(
+        with patch.object(checked, "LAUNCH", self.root/"missing"), patch(
                 "app.review_offer.ROOTS", {"workspace.gap20": str(self.root.resolve())}):
             sub = self.root/"one"
             sub.mkdir()
             (sub/"plan.json").touch()
-            self.assertIn("По времени записи плана", bot.launch_line())
+            self.assertIn("По времени записи плана", bot.reply("status", self.root))
 
     def test_progress_timestamp_is_not_start(self):
         progress = self.root/"progress.json"

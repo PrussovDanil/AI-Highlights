@@ -10,8 +10,8 @@ from app.notify_api import ApiError, Telegram
 from app.notify_control import ACTIONS, Control, busy
 from app.notify_key import protect
 from app.notify_review import Review
-from app.notify_state import local_time, render, snapshot, transition
-from app import checked
+from app.notify_state import render, snapshot, transition
+from app.notify_preview import preview_reply
 from app.recording_cache import atomic_json
 
 PRIVATE = Path("secrets")
@@ -75,28 +75,6 @@ def send(api: Telegram, owner: int, text: str) -> None:
     api.call("sendMessage", chat_id=owner, text=text, protect_content=True, reply_markup=KEYBOARD)
 
 
-def launch_line() -> str:
-    if not checked.LAUNCH.exists():
-        from app.review_offer import ROOTS
-        try:
-            plans = ((p.stat().st_mtime, module) for module, root in ROOTS.items()
-                     for p in (Path("workspace")/root).glob("*/plan.json"))
-            stamp, module = max(plans)
-            return (f"Последний запуск · {checked.LABELS[module]}\n"
-                    f"По времени записи плана · {local_time(stamp)} (время ПК)\n\n")
-        except (OSError, ValueError, KeyError):
-            return ""
-    try:
-        data = json.loads(checked.LAUNCH.read_bytes())
-        label = checked.LABELS[data["module"]]
-        stamp = local_time(data["started"])
-        if stamp:
-            return f"Последний запуск · {label}\n{stamp} (время ПК)\n\n"
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return ""
-
-
 def reply(cmd: str, folder: Path) -> str:
     if cmd == "ping":
         return "Связь с ноутбуком есть. Уведомления включены."
@@ -106,13 +84,14 @@ def reply(cmd: str, folder: Path) -> str:
                 "\n\nДля остановки и продолжения нужно подтверждение. "
                 "Ожидание памяти — 10 мин, охлаждение — 5 мин, "
                 "нет прогресса — 15 мин. Остановка и завершение — сразу.")
-    header = launch_line() if cmd == "status" else ""
+    preview = preview_reply(cmd)
+    if preview:
+        return preview
     try:
         now = time.time()
-        text = render(current(folder, now), now, cmd)
-        return header + ("Отдельный мониторинг\n" if header else "") + text
+        return render(current(folder, now), now, cmd)
     except (OSError, ValueError, KeyError, TypeError):
-        return header + "Нет данных от обработки. Уведомления включены."
+        return "Нет данных от обработки. Уведомления включены."
 
 
 def current(folder: Path, now: float) -> dict:
