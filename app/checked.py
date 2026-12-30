@@ -11,6 +11,7 @@ from app.notify_key import protect
 
 OWNER = Path("secrets/notify-owner.dpapi")
 LABELS = {"workspace.dialogue20": "Поиск смешных диалогов",
+          "workspace.laugh20": "Проверка срабатываний смеха",
           "workspace.gap20": "Проверка пропусков"}
 LAUNCH = Path("workspace/last-review-launch.json")
 

@@ -32,14 +32,14 @@ class ReviewTest(unittest.TestCase):
         self.addCleanup(local.stop)
         self.key = self.make(2)
 
-    def make(self, count, existing=True):
+    def make(self, count, existing=True, module="workspace.gap20"):
         rows = [dict(start=i, end=i+1) for i in range(count)]
         key = signature(rows)[:20]
         atomic_json(self.root/"plan.json", rows)
         for i in range(count):
             (self.root/f"{i+1:02}.mp4").write_bytes(b"test")
         ids = list(range(1, count+1)) if existing else None
-        button = prepare("workspace.gap20", key, 1, 2, ids, self.active)
+        button = prepare(module, key, 1, 2, ids, self.active)
         self.assertEqual(button["inline_keyboard"][0][0]["callback_data"], "review:"+key)
         return key
 
@@ -65,6 +65,20 @@ class ReviewTest(unittest.TestCase):
         self.text("/back")
         self.text("10")
         self.assertEqual([x["answer"] for x in self.review.load()["answers"]], ["7", "10"])
+
+    def test_laughter_is_not_an_edit_score(self):
+        self.press("review:"+self.make(4, module="workspace.laugh20"))
+        keys = self.api.call.call_args.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertEqual([r[0]["text"] for r in keys[:3]], ["Есть смех", "Нет смеха", "Не уверен"])
+        mid = self.review.load()["current"]
+        self.text("6")
+        self.press("rate:8", mid)
+        self.assertEqual(self.review.load()["index"], 0)
+        self.press("rate:2", mid)
+        self.text("3")
+        self.text("1")
+        self.press("rate:skip", self.review.load()["current"])
+        self.assertEqual([x["answer"] for x in self.review.load()["answers"]], ["2", "3", "1", None])
 
     def test_comment_and_switch(self):
         self.press("review:"+self.key)

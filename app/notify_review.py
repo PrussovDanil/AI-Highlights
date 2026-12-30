@@ -8,6 +8,11 @@ from app.recording_cache import atomic_json, signature
 from app.review_offer import ACTIVE, clip, collection
 
 SCORES = tuple(map(str, range(1, 11)))
+LAUGH = {"1": "Есть смех", "2": "Нет смеха", "3": "Не уверен"}
+
+
+def choices(state: dict) -> dict[str, str]:
+    return LAUGH if state["module"] == "workspace.laugh20" else {s: s for s in SCORES}
 
 
 class Review:
@@ -57,8 +62,13 @@ class Review:
             caption = (f"🎬 Фрагмент {i+1} из {total}\n"
                        "1–4 мимо · 5 резерв · 6–10 в монтаж\n"
                        "Нажми кнопку или отправь число.")
+            options = choices(state)
+            if options == LAUGH:
+                caption = (f"🎧 Фрагмент {i+1} из {total} · одна дорожка\n"
+                           "Слышен ли смех около 4-й секунды? Даже короткий смешок считается.\n"
+                           "1 — есть смех, 2 — нет, 3 — не уверен.")
             if row["answer"]:
-                caption += f"\nТекущая оценка {row['answer']}"
+                caption += f"\nТекущий ответ · {options[row['answer']]}"
             if row["note"]:
                 caption += "\nКомментарий сохранён."
 
@@ -66,6 +76,8 @@ class Review:
                 return dict(text=label, callback_data="rate:"+action)
 
             keys = [[button(s, s) for s in part] for part in (SCORES[:5], SCORES[5:])]
+            if options == LAUGH:
+                keys = [[button(label, key)] for key, label in options.items()]
             keys.append([button("💬 Комментарий", "note"), button("Пропустить →", "skip")])
             if i:
                 keys.append([button("← Назад", "back")])
@@ -133,15 +145,17 @@ class Review:
         if not state:
             return False
         current, i = state["current"], state["index"]
+        options = choices(state)
         total = len(state["answers"])
         if query:
-            stale = msg.get("message_id") != current or i == total or state["pending"]
+            stale = (msg.get("message_id") != current or i == total or state["pending"]
+                     or action not in (*options, "back", "note", "skip"))
             try:
                 self.api.call("answerCallbackQuery", callback_query_id=query["id"],
                               text="Старая кнопка. Открой /review" if stale else "Принято")
             except ApiError:
                 pass
-            if stale or action not in (*SCORES, "back", "note", "skip"):
+            if stale:
                 return True
         else:
             if action == "/review":
@@ -165,9 +179,10 @@ class Review:
                 atomic_json(self.path, state)
                 self.send(f"Комментарий к №{i+1} сохранён. Теперь отправь оценку.")
                 return True
-            elif action not in SCORES:
+            elif action not in options:
                 if action.isdecimal():
-                    self.send("Оценка должна быть от 1 до 10.")
+                    self.send("1 — есть смех, 2 — нет, 3 — не уверен." if options == LAUGH
+                              else "Оценка должна быть от 1 до 10.")
                     return True
                 return False
         if action == "note":

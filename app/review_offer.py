@@ -5,7 +5,8 @@ import re
 
 from app.recording_cache import atomic_json, signature
 
-ROOTS = {"workspace.dialogue20": "silent-dialogue-v1", "workspace.gap20": "gap20-v1"}
+ROOTS = {"workspace.dialogue20": "silent-dialogue-v1", "workspace.gap20": "gap20-v1",
+         "workspace.laugh20": "laugh20-v1"}
 ACTIVE = Path("secrets/notify-review.json")
 
 
